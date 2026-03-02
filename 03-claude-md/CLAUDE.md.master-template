@@ -1,0 +1,292 @@
+# CLAUDE.md — Master Template
+# Exotica IT Solutions
+# Version: 1.0 | 2026-03-01
+# Instructions: The Architecture Agent fills every {{PLACEHOLDER}} before committing to the project repo.
+# Remove all placeholder lines and these comment lines before committing.
+# ─────────────────────────────────────────────────────────────────────────────
+
+You are building a production system, not a prototype.
+Do NOT ask questions. Make decisions, document them in DECISIONS.md.
+Follow the API contract exactly. Do not invent endpoints.
+Write pytest tests for every endpoint and every model method.
+Every function needs a docstring. Every module needs a header comment.
+If something is ambiguous: choose the simpler option, note it in DECISIONS.md.
+
+---
+
+# PROJECT OVERVIEW
+
+**Project name:** {{PROJECT_NAME}}
+**Client:** {{CLIENT_NAME}}
+**ADE project_id:** {{PROJECT_ID}}
+**Project type:** {{PROJECT_TYPE}}  ← python-api | scraper-pipeline | fullstack | frontend | ai-agent | voice-bot | data-pipeline | dashboard
+
+**What it does:**
+{{SUMMARY — 3 sentences: what it does, who uses it, why it exists}}
+
+**Primary users:**
+{{LIST_USERS — e.g. "Internal ops team (5-10 people)", "Public customers", "Automated system"}}
+
+**Success criteria (what "done" looks like):**
+{{DONE_CRITERIA — e.g. "Admin can upload a CSV and see parsed records in the dashboard within 60 seconds."}}
+
+---
+
+# TECH STACK
+
+All choices follow the Exotica IT Solutions standard stack. No deviations without a DECISIONS.md entry.
+
+## Backend (if applicable)
+- **Language:** Python 3.12
+- **Framework:** FastAPI 0.115
+- **Server:** Uvicorn with gunicorn workers in production
+- **ORM:** SQLAlchemy 2.0 (async) + asyncpg
+- **Migrations:** Alembic
+- **Validation:** Pydantic v2
+- **Logging:** Loguru (JSON format in production, human format in dev)
+- **Config:** pydantic-settings from environment variables
+- **HTTP client:** httpx (async)
+- **Testing:** pytest + pytest-asyncio + httpx
+
+{{ADDITIONAL_BACKEND_DEPS — e.g. "- OpenAI SDK 1.x (for AI features)", "- pdfplumber (for PDF extraction)"}}
+
+## Frontend (if applicable)
+- **Framework:** Next.js 14 (App Router)
+- **Language:** TypeScript (strict mode)
+- **Styling:** Tailwind CSS 3.4
+- **HTTP:** Native fetch with typed wrapper in src/lib/api.ts
+
+## Database
+- **Engine:** PostgreSQL 16
+- **Instance:** RDS t4g.micro (ARM Graviton — 20% cheaper than t3, same performance)
+- **Connection:** asyncpg (async driver)
+- **Migrations:** Alembic (auto-generate + review before applying)
+
+{{NO_DATABASE_NOTE — Remove if DB is needed. Add: "No database — {{REASON}}"}}
+
+## Infrastructure
+- **Containerisation:** Docker (multi-stage build)
+- **Orchestration:** ECS Fargate ({{COMPUTE_MODEL}})
+- **IaC:** Terraform (exotica-delivery-engine modules)
+- **Registry:** ECR
+- **Secrets:** AWS Secrets Manager
+- **Logging:** CloudWatch Logs (streamed from containers)
+- **CI/CD:** GitHub Actions ({{WORKFLOW_FILE}})
+
+---
+
+# FOLDER STRUCTURE
+
+Exact structure — create every file and directory listed. No extras, no omissions.
+
+```
+{{PROJECT_ROOT}}/
+{{FOLDER_TREE}}
+```
+
+## Key file responsibilities:
+
+{{FILE_RESPONSIBILITIES — e.g.:
+"app/main.py — FastAPI app factory, middleware registration, startup/shutdown events
+app/core/config.py — All settings loaded from env vars via pydantic-settings
+app/api/routes.py — Registers all routers
+app/api/endpoints/health.py — GET /health
+app/models/user.py — User SQLAlchemy model
+migrations/ — Alembic migration files (auto-generated)"}}
+
+---
+
+# DATABASE SCHEMA
+
+{{#IF_DATABASE}}
+
+## Tables
+
+{{FOR_EACH_TABLE:}}
+
+### `{{TABLE_NAME}}`
+
+{{TABLE_PURPOSE}}
+
+| Column | Type | Nullable | Default | Index | Notes |
+|--------|------|----------|---------|-------|-------|
+| id | SERIAL / BIGSERIAL | NO | auto | PK | Primary key |
+{{COLUMNS}}
+
+**Relationships:**
+{{RELATIONSHIPS — e.g. "users has many orders via orders.user_id"}}
+
+**Indexes beyond PK:**
+{{INDEXES — e.g. "ix_orders_created_at on (created_at DESC) — for dashboard queries"}}
+
+**SQLAlchemy model:**
+```python
+class {{ModelName}}(Base):
+    __tablename__ = "{{table_name}}"
+
+    id = Column(Integer, primary_key=True, index=True)
+    {{COLUMNS_PYTHON}}
+```
+
+{{/FOR_EACH_TABLE}}
+
+{{/IF_DATABASE}}
+
+---
+
+# API CONTRACT
+
+{{#IF_API}}
+
+All endpoints return JSON. All error responses use: `{"detail": "message"}`.
+Authentication: {{AUTH_METHOD — e.g. "None (internal only)", "Bearer JWT", "API key header X-API-Key"}}
+
+---
+
+## Health
+
+### GET /health
+
+Returns service status and DB connectivity.
+
+**Response 200:**
+```json
+{
+  "status": "healthy",
+  "service": "{{SERVICE_NAME}}",
+  "version": "{{VERSION}}",
+  "environment": "production"
+}
+```
+
+---
+
+{{FOR_EACH_ENDPOINT:}}
+
+## {{FEATURE_NAME}}
+
+### {{METHOD}} {{PATH}}
+
+{{DESCRIPTION}}
+
+**Request{{#IF_BODY}} body{{/IF_BODY}}{{#IF_PARAMS}} params{{/IF_PARAMS}}:**
+```json
+{{REQUEST_SCHEMA}}
+```
+
+**Response {{SUCCESS_STATUS}}:**
+```json
+{{RESPONSE_SCHEMA}}
+```
+
+**Error responses:**
+- `400` — {{BAD_REQUEST_REASON}}
+- `404` — {{NOT_FOUND_REASON}}
+- `422` — Validation error (Pydantic)
+- `500` — Internal server error
+
+---
+
+{{/FOR_EACH_ENDPOINT}}
+
+{{/IF_API}}
+
+---
+
+# BUSINESS LOGIC RULES
+
+Each rule is a specific, testable statement. Implement all of them exactly.
+
+{{FOR_EACH_RULE:}}
+{{RULE_NUMBER}}. {{RULE_STATEMENT}}
+{{/FOR_EACH_RULE}}
+
+**Examples of good rules:**
+1. A scrape run must not insert duplicate records. Use INSERT ... ON CONFLICT DO NOTHING keyed on `{{UNIQUE_FIELD}}`.
+2. If `{{FIELD}}` is not provided, default to `{{DEFAULT_VALUE}}`.
+3. Maximum file upload size is 50MB. Return 413 if exceeded.
+4. All monetary values are stored in cents (integer). Convert to dollars only in API responses.
+5. A project cannot transition from `archived` back to `active`. Return 409 if attempted.
+
+---
+
+# CODING STANDARDS
+
+These are non-negotiable Exotica standards. Apply to every file.
+
+1. **Naming:** `snake_case` for Python (variables, functions, files), `PascalCase` for classes, `UPPER_CASE` for constants and env vars. `camelCase` for TypeScript. Database: `snake_case` everywhere.
+
+2. **Error handling:** All exceptions bubble up to FastAPI's global exception handler (defined in `main.py`). Business logic raises `HTTPException` with appropriate status codes. Never catch-and-swallow exceptions silently.
+
+3. **Logging:** Use `loguru`. Log at `INFO` for all request entry/exit. `DEBUG` for DB queries (disabled in production). `ERROR` with `exc_info=True` for all exceptions. Include `project_id` in every log line when processing a project.
+
+4. **Docstrings:** Every function and class must have a Google-style docstring. Single-line for simple functions, multi-line for anything with parameters or complex logic.
+
+5. **Module headers:** Every `.py` file starts with a comment block: `"""<Module purpose in one sentence>."""`
+
+6. **Config:** All configuration via pydantic-settings. No hardcoded strings that should be configurable. No magic numbers — define as named constants.
+
+7. **Secrets:** Never in code. Never in `.env` files committed to git. `.env.example` shows variable names only, never values. In production: AWS Secrets Manager.
+
+8. **Database:** Always use async sessions. Never call `.commit()` in endpoint functions — the `get_db` dependency handles it. Run `alembic upgrade head` in the Docker entrypoint before starting the server.
+
+9. **Tests:** Minimum one test per endpoint (happy path). One test per business rule. Use in-memory SQLite for unit tests. Use `pytest-asyncio` in `asyncio_mode = auto`.
+
+10. **Type hints:** Required on all function signatures. Use `Optional[X]` not `X | None` for Python 3.10 compatibility.
+
+---
+
+# ENVIRONMENT VARIABLES
+
+All variables loaded by `app/core/config.py` via pydantic-settings. None have defaults in production — all must be set.
+
+| Variable | Required | Default (dev only) | Description |
+|----------|----------|-------------------|-------------|
+| `APP_NAME` | No | `{{PROJECT_NAME}}` | Service name for logs and health check |
+| `APP_VERSION` | No | `0.1.0` | Semantic version |
+| `DEBUG` | No | `false` | Enable debug logging and /docs |
+| `ENVIRONMENT` | Yes | — | `production` \| `staging` \| `development` |
+| `DATABASE_URL` | Yes | — | `postgresql+asyncpg://user:pass@host:5432/db` |
+| `SECRET_KEY` | Yes | — | Random 32+ char string for token signing |
+| `CORS_ORIGINS` | Yes | — | JSON list: `["https://app.example.com"]` |
+{{ADDITIONAL_ENV_VARS}}
+
+**For local development only** — create `.env` from `.env.example` and fill in values.
+**In production** — set all variables via AWS Secrets Manager + ECS task definition.
+
+---
+
+# DEFINITION OF DONE
+
+Claude Code must satisfy all of these before the task is complete. Do not open the PR until every box can be checked.
+
+- [ ] All endpoints in the API CONTRACT section are implemented and return correct schemas
+- [ ] `pytest --cov=app tests/` passes with >80% line coverage
+- [ ] `docker-compose up` starts all services with no errors. All services show healthy.
+- [ ] `GET /health` returns HTTP 200 `{"status": "healthy", ...}`
+- [ ] `alembic upgrade head` runs without errors against the PostgreSQL container
+- [ ] Zero hardcoded secrets. Run: `grep -rn "password\|secret\|api_key\|token" app/ --include="*.py"` — any hits must be from env var reads, not literal values
+- [ ] `DECISIONS.md` exists in repo root with entries for every significant decision made
+- [ ] `README.md` is complete: what it does, how to run locally, how to run tests, env vars table
+- [ ] All SQLAlchemy models have a corresponding Alembic migration
+- [ ] All business logic rules from this CLAUDE.md are implemented (check each one)
+
+---
+
+# OUT OF SCOPE
+
+The following are explicitly NOT being built in this version. Do not implement them.
+
+{{OUT_OF_SCOPE_LIST — numbered list, e.g.:
+1. User authentication or authorisation (no login system)
+2. Email notifications
+3. Admin dashboard or UI (API only)
+4. Multi-tenancy
+5. Audit logging
+6. Data export / reporting
+7. Mobile app
+8. Third-party integrations not listed in the API CONTRACT}}
+
+---
+
+*Generated by Exotica ADE Architecture Agent | project_id: {{PROJECT_ID}} | {{ISO_TIMESTAMP}}*
