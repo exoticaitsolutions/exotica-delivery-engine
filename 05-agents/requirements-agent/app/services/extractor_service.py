@@ -36,7 +36,7 @@ def extract_requirements_from_transcript(
     import anthropic
 
     prompt_template = load_prompt()
-    timestamp = datetime.datetime.utcnow().isoformat() + "Z"
+    timestamp = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z"
 
     # Replace template placeholders in the prompt
     prompt = prompt_template.replace("{{PROJECT_ID}}", project_id)
@@ -128,7 +128,7 @@ def _mock_prd(project_id: str, input_type: str) -> dict:
     """Return a mock PRD for testing without API key."""
     return {
         "project_id": project_id,
-        "extracted_at": datetime.datetime.utcnow().isoformat() + "Z",
+        "extracted_at": datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z",
         "input_type": input_type,
         "project_name": "Mock Project (No API Key)",
         "client_name": "Unknown",

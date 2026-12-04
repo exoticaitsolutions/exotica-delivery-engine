@@ -73,7 +73,7 @@ async def process_meeting_file(mom_file: UploadFile) -> ProcessMeetingResponse:
         "word_count": word_count,
         "original_filename": filename,
         "storage_uri": storage_uri,
-        "created_at": datetime.datetime.utcnow().isoformat() + "Z",
+        "created_at": datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z",
     }
     write_file(f"{project_id}/metadata.json", json.dumps(metadata, indent=2))
 
@@ -123,7 +123,7 @@ async def process_meeting_text(transcript_text: str) -> ProcessMeetingResponse:
         "word_count": word_count,
         "original_filename": None,
         "storage_uri": storage_uri,
-        "created_at": datetime.datetime.utcnow().isoformat() + "Z",
+        "created_at": datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z",
     }
     write_file(f"{project_id}/metadata.json", json.dumps(metadata, indent=2))
 

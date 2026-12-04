@@ -29,7 +29,7 @@ async def decide_and_save(project_id: str) -> DeploymentDecision:
     Raises:
         FileNotFoundError: If neither infra-spec.json nor requirements.json exist.
     """
-    decided_at = datetime.datetime.utcnow().isoformat() + "Z"
+    decided_at = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z"
 
     # Priority 1: infra-spec.json from architecture agent
     try:

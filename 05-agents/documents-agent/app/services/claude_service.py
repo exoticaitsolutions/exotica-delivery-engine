@@ -33,7 +33,7 @@ def generate_document_content(
         return _mock_content(project_id, doc_type), {}
 
     prompt_template = load_sow_prompt() if doc_type == "sow" else load_hlr_prompt()
-    timestamp = datetime.datetime.utcnow().isoformat() + "Z"
+    timestamp = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z"
 
     user_message = (
         prompt_template
@@ -106,7 +106,7 @@ def _parse_json(raw: str, project_id: str, doc_type: str) -> dict:
 
 def _mock_content(project_id: str, doc_type: str) -> dict:
     """Return mock content for testing without API key."""
-    now = datetime.datetime.utcnow().isoformat() + "Z"
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z"
     if doc_type == "sow":
         return {
             "client_name": "Mock Client",

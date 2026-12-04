@@ -72,7 +72,7 @@ async def generate_and_save(project_id: str) -> GenerateArchitectureResponse:
         .replace("{{PRD_JSON}}", json.dumps(prd, indent=2))
         .replace("{{PROJECT_ID}}", project_id)
         .replace("{{TEMPLATE_TYPE}}", template_type)
-        .replace("{{ISO_TIMESTAMP}}", datetime.datetime.utcnow().isoformat() + "Z")
+        .replace("{{ISO_TIMESTAMP}}", datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z")
     )
 
     # 3. Call Claude Sonnet (no mock: a fake architecture must never reach Gate 2)
