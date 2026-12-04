@@ -44,7 +44,8 @@ TIMEOUT_SECONDS="${ADE_TIMEOUT_SECONDS:-3600}"
 
 STORAGE_PATH="${LOCAL_STORAGE_PATH:-/tmp/ade-data}"
 PROJECT_DIR="${STORAGE_PATH}/${PROJECT_ID}"
-BRANCH="feat/initial-scaffold"
+# ade/* marks generated branches; the project CI refuses protected-path changes on them.
+BRANCH="ade/initial-scaffold"
 WORK_DIR="/tmp/ade-scaffold-${PROJECT_ID}"
 RUN_LOG="${PROJECT_DIR}/claude-code-run.json"
 
@@ -93,6 +94,13 @@ cp -R "${KIT_DIR}/base/.claude/." .claude/
 if [[ -d "${STACK_DIR}/.claude" ]]; then
     cp -R "${STACK_DIR}/.claude/." .claude/
 fi
+
+# Snapshot what Claude must not change, to compare after the run
+BASELINE_DIR="${WORK_DIR}.baseline"
+rm -rf "${BASELINE_DIR}"
+mkdir -p "${BASELINE_DIR}"
+cp -R .claude "${BASELINE_DIR}/.claude"
+cp CLAUDE.md "${BASELINE_DIR}/CLAUDE.md"
 
 # Step 5: Run Claude Code (non-interactive, allow-listed tools only)
 TIMEOUT_CMD=()
@@ -158,6 +166,25 @@ LEAKED_ENV=$(git ls-files --others --modified --exclude-standard \
 if [[ -n "${LEAKED_ENV}" ]]; then
     echo "Error: refusing to commit env files:" >&2
     echo "${LEAKED_ENV}" >&2
+    echo "Work dir kept at ${WORK_DIR}" >&2
+    exit 1
+fi
+
+# Step 6b: Refuse changes to protected paths. Claude's tools can't stop this
+# check because it runs after Claude exits. Platform files come from ADE's
+# generator, never from the agent.
+PROTECTED_CHANGES=$(git status --porcelain --untracked-files=all \
+    | sed -E 's/^.{3}//; s/.* -> //' \
+    | grep -E '^(\.github/|infra/|deploy\.yaml$)' || true)
+if ! diff -rq "${BASELINE_DIR}/.claude" .claude >/dev/null; then
+    PROTECTED_CHANGES="${PROTECTED_CHANGES}"$'\n'".claude/ (differs from the kit)"
+fi
+if ! cmp -s "${BASELINE_DIR}/CLAUDE.md" CLAUDE.md; then
+    PROTECTED_CHANGES="${PROTECTED_CHANGES}"$'\n'"CLAUDE.md (differs from the approved brief)"
+fi
+if [[ -n "${PROTECTED_CHANGES//[$'\n']/}" ]]; then
+    echo "Error: Claude changed protected paths; nothing committed:" >&2
+    echo "${PROTECTED_CHANGES}" >&2
     echo "Work dir kept at ${WORK_DIR}" >&2
     exit 1
 fi

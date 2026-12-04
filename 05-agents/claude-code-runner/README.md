@@ -27,7 +27,7 @@ python run.py <project_id> [<github_repo_url>]
 ## What it does
 
 1. Stops unless Gate 2 is approved and the stack kit exists.
-2. Clones the repo into `/tmp/ade-scaffold-<project_id>` and creates `feat/initial-scaffold`.
+2. Clones the repo into `/tmp/ade-scaffold-<project_id>` and creates `ade/initial-scaffold`.
 3. Copies the approved `CLAUDE.md` in if the repo lacks one, and installs the
    Claude Code kit (`03-claude-md/project-kit`) into `.claude/`.
 4. Runs `claude -p` with `--permission-mode dontAsk`, the stack settings, a
@@ -37,7 +37,8 @@ python run.py <project_id> [<github_repo_url>]
 5. Saves the run result (turns, cost, error flag) to
    `{storage}/{project_id}/claude-code-run.json`. Stops without committing if
    the run failed.
-6. Refuses to commit if any real `.env` file was created.
+6. Refuses to commit if any real `.env` file was created, or if Claude changed
+   `.github/`, `infra/`, `deploy.yaml`, the kit in `.claude/` or `CLAUDE.md`.
 7. Commits, pushes and opens a **draft** PR that reports the run cost and the
    number of entries in `OPEN_QUESTIONS.md`.
 
