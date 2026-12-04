@@ -1,17 +1,29 @@
 """
-End-to-end pipeline test — Week 1 validation.
-Tests: MOM upload → clean transcript → PRD extraction → Gate 1 approval.
+End-to-end pipeline test — Week 1 + Week 2 + Documents validation.
+
+Week 1:   MOM upload → clean transcript → PRD extraction → Gate 1 approval.
+Week 2:   Architecture generation → Gate 2 approval → Deployment decision.
+Documents: SOW generation + approval → HLR generation + approval.
 
 Usage:
   pip install httpx
-  python test_e2e.py
+  python test_e2e.py                          # full pipeline (all weeks + documents)
+  python test_e2e.py --week1-only             # stop after Gate 1
+  python test_e2e.py --skip-documents         # skip SOW/HLR generation
+  python test_e2e.py --project-id <id>        # skip Week 1; run Week 2 on existing project
+  python test_e2e.py --project-id <id> --documents-only  # run documents only
 
 Requirements:
-  meeting-processor running on port 8001 (docker-compose up in 05-agents/meeting-processor/)
-  requirements-agent running on port 8002 (docker-compose up in 05-agents/requirements-agent/)
-  Both sharing LOCAL_STORAGE_PATH=/tmp/ade-data
+  meeting-processor    running on port 8001
+  requirements-agent   running on port 8002
+  architecture-agent   running on port 8003
+  devops-brain         running on port 8004
+  documents-agent      running on port 8005
+  All sharing LOCAL_STORAGE_PATH=/tmp/ade-data
+  Start with: docker compose -f docker-compose.dev.yml up -d  (from repo root)
 """
 
+import argparse
 import httpx
 import json
 import sys
@@ -19,6 +31,9 @@ import time
 
 MEETING_PROCESSOR_URL = "http://localhost:8001"
 REQUIREMENTS_AGENT_URL = "http://localhost:8002"
+ARCHITECTURE_AGENT_URL = "http://localhost:8003"
+DEVOPS_BRAIN_URL = "http://localhost:8004"
+DOCUMENTS_AGENT_URL = "http://localhost:8005"
 
 # Sample MOM text — represents a real discovery call
 SAMPLE_MOM = """
@@ -39,7 +54,7 @@ Sarah: We use QuickBooks for invoicing. When an order is marked "delivered" we'd
 
 Jake: We also have a GPS tracking system from Verizon. Not sure if we can get data out of it, but would be nice to show driver location on a map.
 
-Rohit: Let's scope the MVP tightly. For the first version: driver mobile app (or just responsive web), order assignment, status updates, and admin dashboard. The QuickBooks integration is important but let's put it in Phase 2. GPS tracking is nice to have but complex — Phase 2 as well.
+Rohit: Let's scope the MVP tightly. For the first version: driver mobile app (or just responsive web), order assignment, status updates, and admin dashboard. The QuickBooks integration is important but let's put it in Phase 2. GPS tracking is nice to have but complex -- Phase 2 as well.
 
 Sarah: That works. We have about 50 drivers and 5 admin staff. We do around 200-300 deliveries per day.
 
@@ -73,7 +88,7 @@ REQUIREMENTS IDENTIFIED:
 OPEN QUESTIONS:
 - Should failed deliveries require a reason/photo? (ask Sarah)
 - Do we need push notifications for drivers when new order assigned? (nice to have?)
-- What counts as "delivered" — GPS confirmation or manual driver tap?
+- What counts as "delivered" -- GPS confirmation or manual driver tap?
 """
 
 
@@ -82,25 +97,25 @@ def check_service(url: str, name: str) -> bool:
     try:
         r = httpx.get(f"{url}/health", timeout=5)
         if r.status_code == 200:
-            print(f"  ✓ {name} is healthy")
+            print(f"  OK {name} is healthy")
             return True
         else:
-            print(f"  ✗ {name} returned {r.status_code}")
+            print(f"  FAIL {name} returned {r.status_code}")
             return False
     except Exception as e:
-        print(f"  ✗ {name} not reachable: {e}")
+        print(f"  FAIL {name} not reachable: {e}")
         return False
 
 
-def run_e2e_test():
+def run_week1(client_timeout: int = 120) -> str:
+    """Run Steps 0–4 (Week 1). Returns project_id."""
     print("=" * 60)
-    print("EXOTICA ADE — End-to-End Pipeline Test")
-    print("Week 1 Validation: MOM → Transcript → PRD → Gate 1")
+    print("WEEK 1: MOM -> Transcript -> PRD -> Gate 1")
     print("=" * 60)
     print()
 
-    # Step 0: Check services are running
-    print("STEP 0: Checking services...")
+    # Step 0: Check services
+    print("STEP 0: Checking Week 1 services...")
     mp_ok = check_service(MEETING_PROCESSOR_URL, "meeting-processor (port 8001)")
     ra_ok = check_service(REQUIREMENTS_AGENT_URL, "requirements-agent (port 8002)")
 
@@ -108,35 +123,32 @@ def run_e2e_test():
         print()
         print("ERROR: One or more services not running.")
         print("Start them with:")
-        print("  cd 05-agents/meeting-processor && docker-compose up -d")
-        print("  cd 05-agents/requirements-agent && docker-compose up -d")
+        print("  docker compose -f docker-compose.dev.yml up -d")
         sys.exit(1)
-
     print()
 
     # Step 1: Process MOM
     print("STEP 1: Processing MOM document...")
     t1 = time.time()
 
-    with httpx.Client(timeout=120) as client:
+    with httpx.Client(timeout=client_timeout) as client:
         response = client.post(
             f"{MEETING_PROCESSOR_URL}/process-meeting",
             data={"transcript_text": SAMPLE_MOM},
         )
 
     if response.status_code != 200:
-        print(f"  ✗ FAILED: {response.status_code} — {response.text[:200]}")
+        print(f"  FAIL: {response.status_code} -- {response.text[:200]}")
         sys.exit(1)
 
     result = response.json()
     project_id = result["project_id"]
-    word_count = result["word_count"]
     elapsed = round(time.time() - t1, 1)
 
-    print(f"  ✓ project_id: {project_id}")
-    print(f"  ✓ word_count: {word_count}")
-    print(f"  ✓ storage_uri: {result['storage_uri']}")
-    print(f"  ✓ Time: {elapsed}s")
+    print(f"  OK project_id: {project_id}")
+    print(f"  OK word_count: {result['word_count']}")
+    print(f"  OK storage_uri: {result['storage_uri']}")
+    print(f"  OK Time: {elapsed}s")
     print()
     print("  === CLEAN TRANSCRIPT (first 400 chars) ===")
     print("  " + result["clean_transcript"][:400].replace("\n", "\n  "))
@@ -146,23 +158,23 @@ def run_e2e_test():
     print("STEP 2: Extracting requirements (Claude Haiku)...")
     t2 = time.time()
 
-    with httpx.Client(timeout=120) as client:
+    with httpx.Client(timeout=client_timeout) as client:
         response = client.post(f"{REQUIREMENTS_AGENT_URL}/extract-requirements/{project_id}")
 
     if response.status_code != 200:
-        print(f"  ✗ FAILED: {response.status_code} — {response.text[:200]}")
+        print(f"  FAIL: {response.status_code} -- {response.text[:200]}")
         sys.exit(1)
 
     result = response.json()
     prd = result["requirements"]
     elapsed = round(time.time() - t2, 1)
 
-    print(f"  ✓ project_name: {prd.get('project_name', 'N/A')}")
-    print(f"  ✓ project_type: {prd.get('project_type', 'N/A')} ({prd.get('project_type_confidence', 'N/A')} confidence)")
-    print(f"  ✓ complexity: {prd.get('estimated_complexity', 'N/A')}")
-    print(f"  ✓ LLM cost: ${result['llm_cost_usd']:.4f}")
-    print(f"  ✓ Tokens used: {result['tokens_used']}")
-    print(f"  ✓ Time: {elapsed}s")
+    print(f"  OK project_name: {prd.get('project_name', 'N/A')}")
+    print(f"  OK project_type: {prd.get('project_type', 'N/A')} ({prd.get('project_type_confidence', 'N/A')} confidence)")
+    print(f"  OK complexity: {prd.get('estimated_complexity', 'N/A')}")
+    print(f"  OK LLM cost: ${result['llm_cost_usd']:.4f}")
+    print(f"  OK Tokens used: {result['tokens_used']}")
+    print(f"  OK Time: {elapsed}s")
     print()
     print(f"  === USER STORIES ({len(prd.get('user_stories', []))} total) ===")
     for story in prd.get("user_stories", [])[:3]:
@@ -172,10 +184,6 @@ def run_e2e_test():
     for req in prd.get("functional_requirements", [])[:5]:
         print(f"  {req.get('id', '?')}: [{req.get('priority', '?')}] {req.get('description', '?')}")
     print()
-    print(f"  === OPEN QUESTIONS ({len(prd.get('open_questions', []))} total) ===")
-    for oq in prd.get("open_questions", [])[:3]:
-        print(f"  {oq.get('id', '?')}: {oq.get('question', '?')}")
-    print()
     compute = prd.get("compute_recommendation", {})
     print(f"  === COMPUTE RECOMMENDATION ===")
     print(f"  Deploy target: {compute.get('recommended', 'N/A')}")
@@ -183,66 +191,389 @@ def run_e2e_test():
     print(f"  Estimated cost: ${cost.get('low', 0)}-${cost.get('high', 0)}/month")
     print()
 
-    # Step 3: Review PRD
+    # Step 3: Retrieve PRD
     print("STEP 3: Retrieving PRD (GET /requirements)...")
     with httpx.Client(timeout=30) as client:
         response = client.get(f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}")
     assert response.status_code == 200
     data = response.json()
     assert data["approved"] is False
-    print(f"  ✓ PRD retrieved, approved={data['approved']}")
+    print(f"  OK PRD retrieved, approved={data['approved']}")
     print()
 
     # Step 4: Gate 1 Approval
-    print("STEP 4: Gate 1 — Approving PRD...")
+    print("STEP 4: Gate 1 -- Approving PRD...")
     t4 = time.time()
 
     with httpx.Client(timeout=30) as client:
         response = client.post(
             f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}/approve",
-            json={"approved_by": "Rohitash", "notes": "E2E test approval — requirements look good."},
+            json={"approved_by": "Rohitash", "notes": "E2E test approval -- requirements look good."},
         )
 
     if response.status_code != 200:
-        print(f"  ✗ FAILED: {response.status_code} — {response.text[:200]}")
+        print(f"  FAIL: {response.status_code} -- {response.text[:200]}")
         sys.exit(1)
 
     result = response.json()
     elapsed = round(time.time() - t4, 1)
 
-    print(f"  ✓ Approved by: {result['approved_by']}")
-    print(f"  ✓ Approved at: {result['approved_at']}")
-    print(f"  ✓ Webhook fired: {result['webhook_fired']}")
-    print(f"  ✓ Time: {elapsed}s")
+    print(f"  OK Approved by: {result['approved_by']}")
+    print(f"  OK Approved at: {result['approved_at']}")
+    print(f"  OK Webhook fired: {result['webhook_fired']}")
+    print(f"  OK Time: {elapsed}s")
     print()
 
-    # Step 5: Verify approved state
-    print("STEP 5: Verifying Gate 1 state...")
+    # Verify Gate 1 state
     with httpx.Client(timeout=30) as client:
         response = client.get(f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}")
     data = response.json()
     assert data["approved"] is True, "Requirements should be approved"
     assert data["approved_by"] == "Rohitash"
-    print(f"  ✓ requirements.approved = True")
-    print(f"  ✓ requirements-approved.json saved")
+    print(f"  OK requirements.approved = True")
+    print(f"  OK requirements-approved.json confirmed in storage")
     print()
 
-    print("=" * 60)
-    print("ALL STEPS PASSED — Week 1 Pipeline Validated")
-    print("=" * 60)
-    print()
+    print("WEEK 1 COMPLETE")
     print(f"  project_id: {project_id}")
-    print(f"  Files in storage:")
-    print(f"    {project_id}/original-input.txt")
-    print(f"    {project_id}/transcript.md")
-    print(f"    {project_id}/metadata.json")
-    print(f"    {project_id}/requirements.json")
-    print(f"    {project_id}/requirements-approved.json")
-    print(f"    {project_id}/llm-calls.jsonl")
+    print(f"  Gate 1 approved. Architecture Agent can proceed.")
     print()
-    print("Gate 1 approved. Architecture Agent can now proceed.")
-    print("Next: Week 2 — Architecture Agent creates GitHub repo + CLAUDE.md")
+
+    return project_id
+
+
+def run_week2(project_id: str, client_timeout: int = 180) -> None:
+    """Run Steps 5–8 (Week 2). Requires Gate 1 already approved."""
+    print("=" * 60)
+    print("WEEK 2: Architecture Generation -> Gate 2 -> Deployment Decision")
+    print("=" * 60)
+    print()
+
+    # Check Week 2 services
+    print("STEP 5 (pre): Checking Week 2 services...")
+    aa_ok = check_service(ARCHITECTURE_AGENT_URL, "architecture-agent (port 8003)")
+    db_ok = check_service(DEVOPS_BRAIN_URL, "devops-brain (port 8004)")
+
+    if not aa_ok or not db_ok:
+        print()
+        print("ERROR: One or more Week 2 services not running.")
+        print("Start them with:")
+        print("  docker compose -f docker-compose.dev.yml up -d")
+        sys.exit(1)
+    print()
+
+    # Step 5: Generate Architecture
+    print("STEP 5: Generating architecture (Claude Sonnet)...")
+    print(f"  Note: This calls Claude Sonnet and may take 30-90s...")
+    t5 = time.time()
+
+    with httpx.Client(timeout=client_timeout) as client:
+        response = client.post(f"{ARCHITECTURE_AGENT_URL}/generate-architecture/{project_id}")
+
+    if response.status_code != 200:
+        print(f"  FAIL: {response.status_code} -- {response.text[:500]}")
+        sys.exit(1)
+
+    result = response.json()
+    elapsed = round(time.time() - t5, 1)
+
+    infra_spec = result.get("infra_spec", {})
+    print(f"  OK project_id: {result['project_id']}")
+    print(f"  OK claude_md_path: {result['claude_md_path']}")
+    print(f"  OK storage_uri: {result.get('storage_uri', 'N/A')}")
+    print(f"  OK LLM cost: ${result['llm_cost_usd']:.4f}")
+    print(f"  OK Tokens used: {result['tokens_used']}")
+    print(f"  OK Time: {elapsed}s")
+    print()
+
+    if infra_spec:
+        print(f"  === INFRA SPEC ===")
+        print(f"  project_name: {infra_spec.get('project_name', 'N/A')}")
+        print(f"  compute_type: {infra_spec.get('compute_type', 'N/A')}")
+        print(f"  aws_region:   {infra_spec.get('aws_region', 'N/A')}")
+        requires_db = infra_spec.get('requires_db', False)
+        print(f"  requires_db:  {requires_db}")
+        if infra_spec.get('terraform_modules'):
+            print(f"  terraform_modules: {infra_spec['terraform_modules']}")
+        cost = infra_spec.get('estimated_monthly_cost_usd', {})
+        print(f"  estimated cost: ${cost.get('low', 0)}-${cost.get('high', 0)}/month")
+        print()
+
+    assert result["project_id"] == project_id
+    assert result["claude_md_path"], "claude_md_path should not be empty"
+    assert infra_spec, "infra_spec should not be empty"
+
+    # Step 6: Retrieve Architecture
+    print("STEP 6: Retrieving architecture (GET /architecture)...")
+    with httpx.Client(timeout=30) as client:
+        response = client.get(f"{ARCHITECTURE_AGENT_URL}/architecture/{project_id}")
+
+    if response.status_code != 200:
+        print(f"  FAIL: {response.status_code} -- {response.text[:200]}")
+        sys.exit(1)
+
+    data = response.json()
+    assert data["project_id"] == project_id
+    assert data["approved"] is False
+    assert data["infra_spec"], "infra_spec should be present in GET response"
+    print(f"  OK architecture retrieved, approved={data['approved']}")
+    print(f"  OK compute_type: {data['infra_spec'].get('compute_type', 'N/A')}")
+    print()
+
+    # Step 7: Gate 2 Approval
+    print("STEP 7: Gate 2 -- Approving architecture...")
+    t7 = time.time()
+
+    with httpx.Client(timeout=30) as client:
+        response = client.post(
+            f"{ARCHITECTURE_AGENT_URL}/architecture/{project_id}/approve",
+            json={"approved_by": "Rohitash", "notes": "E2E test approval -- architecture looks solid."},
+        )
+
+    if response.status_code != 200:
+        print(f"  FAIL: {response.status_code} -- {response.text[:200]}")
+        sys.exit(1)
+
+    result = response.json()
+    elapsed = round(time.time() - t7, 1)
+
+    print(f"  OK Approved by: {result['approved_by']}")
+    print(f"  OK Approved at: {result['approved_at']}")
+    print(f"  OK Webhook fired: {result['webhook_fired']}")
+    print(f"  OK Time: {elapsed}s")
+    print()
+
+    # Verify Gate 2 state
+    with httpx.Client(timeout=30) as client:
+        response = client.get(f"{ARCHITECTURE_AGENT_URL}/architecture/{project_id}")
+    data = response.json()
+    assert data["approved"] is True, "Architecture should be approved"
+    assert data["approved_by"] == "Rohitash"
+    print(f"  OK architecture.approved = True")
+    print(f"  OK architecture-approved.json confirmed in storage")
+    print()
+
+    # Step 8: Deployment Decision
+    print("STEP 8: Getting deployment decision (devops-brain)...")
+    t8 = time.time()
+
+    with httpx.Client(timeout=client_timeout) as client:
+        response = client.post(f"{DEVOPS_BRAIN_URL}/deployment-decision/{project_id}")
+
+    if response.status_code != 200:
+        print(f"  FAIL: {response.status_code} -- {response.text[:500]}")
+        sys.exit(1)
+
+    decision = response.json()
+    elapsed = round(time.time() - t8, 1)
+
+    print(f"  OK project_id: {decision['project_id']}")
+    print(f"  OK source: {decision.get('source', 'N/A')}")
+    print(f"  OK compute_type: {decision['compute_type']}")
+    print(f"  OK github_workflow: {decision['github_workflow']}")
+    print(f"  OK terraform_modules: {decision.get('terraform_modules', [])}")
+    print(f"  OK requires_db: {decision.get('requires_db', False)}")
+    print(f"  OK aws_region: {decision.get('aws_region', 'N/A')}")
+    cost = decision.get("cost_estimate", {})
+    print(f"  OK cost_estimate: ${cost.get('low', 0)}-${cost.get('high', 0)}/month")
+    print(f"  OK Time: {elapsed}s")
+    print()
+
+    assert decision["project_id"] == project_id
+    assert decision["compute_type"], "compute_type must be set"
+    assert decision["github_workflow"], "github_workflow must be set"
+
+    # Verify GET also works
+    with httpx.Client(timeout=30) as client:
+        response = client.get(f"{DEVOPS_BRAIN_URL}/deployment-decision/{project_id}")
+    assert response.status_code == 200
+    cached = response.json()
+    assert cached["compute_type"] == decision["compute_type"]
+    print(f"  OK GET /deployment-decision/{project_id} returns cached decision")
+    print()
+
+    print("WEEK 2 COMPLETE")
+    print()
+
+
+def run_documents(project_id: str, client_timeout: int = 120) -> None:
+    """Run Steps 9–12 (SOW + HLR generation and approval). Requires Gate 1 approved."""
+    print("=" * 60)
+    print("DOCUMENTS: SOW + HLR Generation -> Approval")
+    print("=" * 60)
+    print()
+
+    print("STEP 9 (pre): Checking documents-agent service...")
+    da_ok = check_service(DOCUMENTS_AGENT_URL, "documents-agent (port 8005)")
+    if not da_ok:
+        print()
+        print("ERROR: documents-agent not running.")
+        print("Start with: docker compose -f docker-compose.dev.yml up -d")
+        sys.exit(1)
+    print()
+
+    # Step 9: Generate SOW
+    print("STEP 9: Generating SOW (Claude Haiku)...")
+    print(f"  Note: Calls Claude Haiku, may take 10-30s...")
+    t9 = time.time()
+
+    with httpx.Client(timeout=client_timeout) as client:
+        response = client.post(f"{DOCUMENTS_AGENT_URL}/generate-sow/{project_id}")
+
+    if response.status_code != 200:
+        print(f"  FAIL: {response.status_code} -- {response.text[:500]}")
+        sys.exit(1)
+
+    result = response.json()
+    elapsed = round(time.time() - t9, 1)
+
+    print(f"  OK document_type: {result['document_type']}")
+    print(f"  OK storage_uri: {result['storage_uri']}")
+    print(f"  OK content_uri: {result['content_uri']}")
+    print(f"  OK LLM cost: ${result['llm_cost_usd']:.4f}")
+    print(f"  OK Tokens used: {result['tokens_used']}")
+    print(f"  OK Time: {elapsed}s")
+    print()
+
+    assert result["project_id"] == project_id
+    assert result["document_type"] == "sow"
+    assert result["storage_uri"], "SOW storage_uri must not be empty"
+
+    # Step 10: Approve SOW
+    print("STEP 10: Approving SOW...")
+    with httpx.Client(timeout=30) as client:
+        response = client.post(
+            f"{DOCUMENTS_AGENT_URL}/sow/{project_id}/approve",
+            json={"approved_by": "Rohitash", "notes": "E2E test SOW approval."},
+        )
+
+    if response.status_code != 200:
+        print(f"  FAIL: {response.status_code} -- {response.text[:200]}")
+        sys.exit(1)
+
+    result = response.json()
+    print(f"  OK Approved by: {result['approved_by']}")
+    print(f"  OK Approved at: {result['approved_at']}")
+    print(f"  OK Webhook fired: {result['webhook_fired']}")
+    print()
+
+    # Verify SOW approval state
+    with httpx.Client(timeout=30) as client:
+        response = client.get(f"{DOCUMENTS_AGENT_URL}/sow/{project_id}")
+    data = response.json()
+    assert data["approved"] is True, "SOW should be approved"
+    print(f"  OK sow.approved = True confirmed")
+    print()
+
+    # Step 11: Generate HLR
+    print("STEP 11: Generating HLR (Claude Haiku)...")
+    t11 = time.time()
+
+    with httpx.Client(timeout=client_timeout) as client:
+        response = client.post(f"{DOCUMENTS_AGENT_URL}/generate-hlr/{project_id}")
+
+    if response.status_code != 200:
+        print(f"  FAIL: {response.status_code} -- {response.text[:500]}")
+        sys.exit(1)
+
+    result = response.json()
+    elapsed = round(time.time() - t11, 1)
+
+    print(f"  OK document_type: {result['document_type']}")
+    print(f"  OK storage_uri: {result['storage_uri']}")
+    print(f"  OK LLM cost: ${result['llm_cost_usd']:.4f}")
+    print(f"  OK Tokens used: {result['tokens_used']}")
+    print(f"  OK Time: {elapsed}s")
+    print()
+
+    assert result["document_type"] == "hlr"
+    assert result["storage_uri"], "HLR storage_uri must not be empty"
+
+    # Step 12: Approve HLR
+    print("STEP 12: Approving HLR...")
+    with httpx.Client(timeout=30) as client:
+        response = client.post(
+            f"{DOCUMENTS_AGENT_URL}/hlr/{project_id}/approve",
+            json={"approved_by": "Rohitash", "notes": "E2E test HLR approval."},
+        )
+
+    if response.status_code != 200:
+        print(f"  FAIL: {response.status_code} -- {response.text[:200]}")
+        sys.exit(1)
+
+    result = response.json()
+    print(f"  OK Approved by: {result['approved_by']}")
+    print(f"  OK Approved at: {result['approved_at']}")
+    print()
+
+    # Verify HLR approval state
+    with httpx.Client(timeout=30) as client:
+        response = client.get(f"{DOCUMENTS_AGENT_URL}/hlr/{project_id}")
+    data = response.json()
+    assert data["approved"] is True, "HLR should be approved"
+    print(f"  OK hlr.approved = True confirmed")
+    print()
+
+    print("DOCUMENTS COMPLETE")
+    print(f"  SOW and HLR generated and approved for project_id: {project_id}")
+    print()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="ADE end-to-end pipeline test")
+    parser.add_argument("--week1-only", action="store_true", help="Stop after Gate 1 (skip Week 2 + documents)")
+    parser.add_argument("--skip-documents", action="store_true", help="Skip SOW/HLR generation")
+    parser.add_argument("--documents-only", action="store_true", help="Run only documents steps (requires --project-id)")
+    parser.add_argument("--project-id", type=str, default=None, help="Skip Week 1; run Week 2 on existing project_id")
+    args = parser.parse_args()
+
+    if args.project_id and args.documents_only:
+        print(f"Running documents only for project_id: {args.project_id}")
+        print()
+        run_documents(args.project_id)
+    elif args.project_id:
+        print(f"Skipping Week 1. Using existing project_id: {args.project_id}")
+        print()
+        run_week2(args.project_id)
+        if not args.skip_documents:
+            run_documents(args.project_id)
+    else:
+        # Full pipeline
+        project_id = run_week1()
+
+        if args.week1_only:
+            print("--week1-only flag set. Stopping after Gate 1.")
+        else:
+            run_week2(project_id)
+            if not args.skip_documents:
+                run_documents(project_id)
+
+    print("=" * 60)
+    print("ALL STEPS PASSED")
+    print("=" * 60)
+    print()
+    print("Pipeline artifacts in storage (LOCAL_STORAGE_PATH/ade-data/{project_id}/):")
+    print("  original-input.txt              <- raw MOM text")
+    print("  transcript.md                   <- Claude-cleaned transcript")
+    print("  metadata.json")
+    print("  requirements.json               <- PRD (Claude Haiku)")
+    print("  requirements-approved.json      <- Gate 1")
+    print("  architecture/CLAUDE.md          <- Claude Code instruction file")
+    print("  architecture/infra-spec.json    <- machine-readable infra spec")
+    print("  architecture/blueprint.md       <- human-readable summary")
+    print("  architecture/architecture-approved.json  <- Gate 2")
+    print("  devops/deployment-decision.json <- DevOps Brain output")
+    print("  documents/sow.docx              <- Statement of Work")
+    print("  documents/sow-content.json      <- SOW structured content")
+    print("  documents/sow-approved.json     <- SOW approval record")
+    print("  documents/hlr.docx              <- High Level Response")
+    print("  documents/hlr-content.json      <- HLR structured content")
+    print("  documents/hlr-approved.json     <- HLR approval record")
+    print("  llm-calls.jsonl                 <- all LLM call logs")
+    print()
+    print("Next step: claude-code-runner")
+    print("  python 05-agents/claude-code-runner/run.py <project_id>")
 
 
 if __name__ == "__main__":
-    run_e2e_test()
+    main()

@@ -112,6 +112,6 @@ def clean_transcript(raw_text: str, project_id: str) -> tuple[str, dict]:
         return clean_text, llm_log
 
     except Exception as e:
-        logger.error(f"[{project_id}] Claude API error: {e}", exc_info=True)
+        logger.exception("[{}] Claude API error: {}", project_id, e)
         # Fallback: return raw text
         return raw_text, {"error": str(e), "fallback": True}

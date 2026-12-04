@@ -19,11 +19,17 @@ Meeting Processor  →  clean transcript  →  S3
         v  [GATE 1: PRD review — 2 min]
 Requirements Agent  →  structured PRD JSON  →  S3
         |
-        v  [GATE 2: Architecture review — 10 min]
-Architecture Agent  →  CLAUDE.md + GitHub repo  →  Claude Code Runner  →  PR
+        +──────────────────────────────────────────+
+        v                                          v
+Documents Agent  →  SOW.docx + HLR.docx       Architecture Agent  →  CLAUDE.md + infra-spec.json
+  [GATE: SOW + HLR approval — 5 min]            [GATE 2: Architecture review — 10 min]
+        +──────────────────────────────────────────+
+        |
+        v
+Claude Code Runner  →  git clone → claude --dangerously-skip-permissions → PR
         |
         v  [GATE 3: Engineer reviews PR — 15 min]
-DevOps Brain  →  DeploymentDecision
+DevOps Brain  →  DeploymentDecision (compute type, workflow, Terraform modules)
 GitHub Actions  →  test → build → ECR push → Terraform → ECS deploy → health check
         |
         v
@@ -32,7 +38,7 @@ LIVE ON AWS  →  Slack: "Project X deployed to https://..."
 
 ---
 
-## Current Status — Week 1 Complete
+## Current Status — Documents Agent Added
 
 | Component | Status | Path |
 |-----------|--------|------|
@@ -43,14 +49,17 @@ LIVE ON AWS  →  Slack: "Project X deployed to https://..."
 | scraper-pipeline template | Done | `02-templates/scraper-pipeline/` |
 | Requirements extraction prompt | Done | `01-prompts/` |
 | Architecture generation prompt | Done | `01-prompts/` |
+| SOW generation prompt | Done | `01-prompts/sow-generation-v1-*.md` |
+| HLR generation prompt | Done | `01-prompts/hlr-generation-v1-*.md` |
 | Master CLAUDE.md template | Done | `03-claude-md/` |
 | Meeting Processor (Mode 2) | Done | `05-agents/meeting-processor/` |
 | Requirements Agent + Gate 1 | Done | `05-agents/requirements-agent/` |
-| E2E test script | Done | `05-agents/test_e2e.py` |
-| Architecture Agent | Week 2 | `05-agents/architecture-agent/` |
-| Claude Code Runner | Week 2 | `05-agents/claude-code-runner/` |
-| DevOps Brain | Week 2 | `05-agents/devops-brain/` |
-| GitHub Actions workflows | Week 2 | `04-devops/github-workflows/` |
+| Architecture Agent + Gate 2 | Done | `05-agents/architecture-agent/` |
+| DevOps Brain | Done | `05-agents/devops-brain/` |
+| Documents Agent (SOW + HLR) | Done | `05-agents/documents-agent/` |
+| Claude Code Runner | Done | `05-agents/claude-code-runner/` |
+| GitHub Actions workflows | Done | `04-devops/github-workflows/` |
+| E2E test script (full pipeline) | Done | `05-agents/test_e2e.py` |
 | Terraform modules | Week 3 | `04-devops/terraform-modules/` |
 | N8N orchestrator | Week 4 | `06-orchestrator/` |
 | Internal dashboard | Week 4 | `05-agents/internal-dashboard/` |
@@ -61,9 +70,11 @@ LIVE ON AWS  →  Slack: "Project X deployed to https://..."
 
 ```
 exotica-delivery-engine/
+├── .env.local                           ← ROOT shared secrets (ONE file to fill — gitignored)
+├── .env.local.example                   ← Template — copy and fill in
 ├── 01-prompts/                          Claude prompts (versioned)
-│   ├── requirements-extraction-v1-DATE.md   Claude Haiku — extracts PRD from transcript
-│   └── architecture-generation-v1-DATE.md   Claude Sonnet — generates CLAUDE.md + infra-spec
+│   ├── requirements-extraction-v1.md    Claude Haiku — extracts PRD from transcript
+│   └── architecture-generation-v1.md    Claude Sonnet — generates CLAUDE.md + infra-spec
 ├── 02-templates/                        Scaffold templates for new client projects
 │   ├── python-fastapi/                  FastAPI + SQLAlchemy + Alembic + Loguru
 │   ├── nextjs-frontend/                 Next.js 14 + TypeScript + Tailwind
@@ -71,447 +82,399 @@ exotica-delivery-engine/
 ├── 03-claude-md/
 │   └── CLAUDE.md.master-template        Architecture Agent fills this per project
 ├── 04-devops/
-│   ├── github-workflows/               Reusable GitHub Actions (Week 2)
+│   ├── github-workflows/               Reusable GitHub Actions (python-api, scraper, frontend)
 │   └── terraform-modules/              IaC modules (Week 3)
 ├── 05-agents/                           ADE microservices
 │   ├── meeting-processor/               Port 8001 — accepts MOM/transcript, cleans via Claude
 │   ├── requirements-agent/              Port 8002 — extracts PRD, Gate 1 approval
-│   ├── architecture-agent/              Port 8003 (Week 2)
-│   ├── devops-brain/                    Port 8004 (Week 2)
-│   ├── claude-code-runner/              Bash script (Week 2)
-│   └── test_e2e.py                      End-to-end validation script
+│   ├── architecture-agent/              Port 8003 — generates CLAUDE.md + infra-spec, Gate 2
+│   ├── devops-brain/                    Port 8004 — reads infra-spec, returns DeploymentDecision
+│   ├── documents-agent/                 Port 8005 — generates SOW.docx + HLR.docx, approval gates
+│   │   └── templates/                   Placeholder .docx templates (replace with real ones)
+│   ├── claude-code-runner/              run.sh — clones repo, runs Claude Code, opens PR
+│   ├── ade-data/                        Local shared volume (gitignored project files)
+│   └── test_e2e.py                      End-to-end validation (full pipeline)
 ├── 06-orchestrator/                     N8N workflow exports (Week 4)
 ├── 07-aws-setup/
 │   ├── client-deploy-role.json          CloudFormation — send to every new client
 │   └── setup-instructions.md           Client onboarding guide
 ├── ADE-CONTEXT.md                       Master context — paste into any Claude session
-└── README.md                           This file
+├── docker-compose.dev.yml               Starts all 5 services together
+└── Makefile                             make local / make test / make down
+```
+
+---
+
+## Quick Start
+
+### Step 1 — Create your env file (once, at repo root)
+
+```bash
+cp .env.local.example .env.local
+```
+
+Open `.env.local` and set your API key:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...   # get from console.anthropic.com → API Keys
+```
+
+That's it. All 5 services share this one file — you never touch per-service env files for the API key.
+
+### Step 2 — Start all services
+
+```bash
+make local
+```
+
+This builds all 5 Docker images and starts them. First run takes ~2 min (downloading base images).
+
+```
+LOCAL mode  (.env + .env.local)
+  meeting-processor    http://localhost:8001/health
+  requirements-agent   http://localhost:8002/health
+  architecture-agent   http://localhost:8003/health
+  devops-brain         http://localhost:8004/health
+  documents-agent      http://localhost:8005/health
+```
+
+### Step 3 — Run the end-to-end test
+
+```bash
+make test
+# or on Windows (handles Unicode):
+PYTHONUTF8=1 python 05-agents/test_e2e.py
+```
+
+This runs the complete Week 1+2 pipeline with a sample MOM and verifies every service.
+
+### Other commands
+
+```bash
+make logs           # tail logs from all 4 services (Ctrl+C to exit)
+make down           # stop everything
+make restart        # restart without rebuilding (picks up .env changes)
+make clean          # stop + wipe /tmp/ade-data
+make help           # show all targets
+```
+
+---
+
+## Environment Variables
+
+### How env files load (per service)
+
+Each service's `docker-compose.yml` loads in this order (last wins):
+
+```
+.env                   ← service base defaults (committed, no secrets)
+../../.env.local       ← ROOT shared secrets    (you fill this once)
+.env.local             ← service-specific only  (webhook URLs, etc.)
+```
+
+### Root `.env.local` — shared across all services
+
+| Variable | Required | Where to get |
+|----------|----------|--------------|
+| `ANTHROPIC_API_KEY` | Yes (for real Claude output) | console.anthropic.com → API Keys |
+| `LOCAL_STORAGE_PATH` | Dev only | `/tmp/ade-data` (already set in example) |
+| `DEBUG` | No | `true` (already set in example) |
+| `ENVIRONMENT` | No | `local` (already set in example) |
+
+### Per-service `.env.local` — service-specific only
+
+These files only need webhook URLs. The API key comes from the root file.
+
+| File | Variable | Notes |
+|------|----------|-------|
+| `05-agents/meeting-processor/.env.local` | `GATE1_WEBHOOK_URL` | Leave blank locally |
+| | `OPENAI_API_KEY` | Only for Mode 1 audio (Week 3) |
+| `05-agents/requirements-agent/.env.local` | `GATE1_WEBHOOK_URL` | Leave blank locally |
+| | `REQUIREMENTS_PROMPT_PATH` | Auto-finds if blank |
+| `05-agents/architecture-agent/.env.local` | `GATE2_WEBHOOK_URL` | Leave blank locally |
+| `05-agents/devops-brain/.env.local` | *(nothing — file exists but is empty)* | — |
+| `05-agents/documents-agent/.env.local` | `GATE_SOW_WEBHOOK_URL` | Leave blank locally |
+| | `GATE_HLR_WEBHOOK_URL` | Leave blank locally |
+
+### For production testing (real S3)
+
+```bash
+# Fill in once — same single-file pattern
+cp .env.production.example .env.production   # (create this when ready for prod)
+make prod-test
+```
+
+| Command | Loads | Storage | Debug |
+|---------|-------|---------|-------|
+| `make local` | `.env` + `.env.local` | `/tmp/ade-data` (no AWS) | on |
+| `make prod-test` | `.env` + `.env.production` | real S3 | off |
+
+---
+
+## Testing Guide
+
+### Level 1 — Unit Tests (no Docker, no API keys)
+
+```bash
+cd 05-agents/meeting-processor  && pip install -r requirements.txt && pytest -v
+cd 05-agents/requirements-agent && pip install -r requirements.txt && pytest -v
+cd 05-agents/architecture-agent && pip install -r requirements.txt && pytest -v
+cd 05-agents/devops-brain       && pip install -r requirements.txt && pytest -v
+cd 05-agents/documents-agent    && pip install -r requirements.txt && pytest -v
+```
+
+All use mocks — no real Claude calls, no AWS.
+
+---
+
+### Level 2 — Health Checks (Docker, no API key needed)
+
+Services start and return healthy even without a real API key (mock mode).
+
+```bash
+make local
+
+curl http://localhost:8001/health   # → {"status":"healthy","storage_mode":"local"}
+curl http://localhost:8002/health   # → {"status":"healthy","storage_mode":"local"}
+curl http://localhost:8003/health   # → {"status":"healthy","storage_mode":"local"}
+curl http://localhost:8004/health   # → {"status":"healthy","storage_mode":"local"}
+curl http://localhost:8005/health   # → {"status":"healthy","storage_mode":"local"}
+
+make down
+```
+
+---
+
+### Level 3 — Manual API Test (requires ANTHROPIC_API_KEY in `.env.local`)
+
+```bash
+make local
+
+# Step 1: Submit a MOM document
+curl -X POST http://localhost:8001/process-meeting \
+  -F "transcript_text=Meeting March 1 2026. Client: Acme Logistics. Need driver portal, admin dashboard. 50 drivers, 200 orders/day. AWS ca-central-1."
+
+# → { "project_id": "2026-03-01-a1b2c3d4", "clean_transcript": "...", ... }
+# Save the project_id
+
+export PROJECT_ID=2026-03-01-a1b2c3d4
+
+# Step 2: Extract PRD
+curl -X POST http://localhost:8002/extract-requirements/$PROJECT_ID
+
+# Step 3: Gate 1 — approve PRD
+curl -X POST http://localhost:8002/requirements/$PROJECT_ID/approve \
+  -H "Content-Type: application/json" \
+  -d '{"approved_by": "Rohitash", "notes": "Looks good"}'
+
+# Step 4: Generate architecture (Claude Sonnet — takes 30-90s)
+curl -X POST http://localhost:8003/generate-architecture/$PROJECT_ID
+
+# Step 5: Review architecture
+curl http://localhost:8003/architecture/$PROJECT_ID
+
+# Step 6: Gate 2 — approve architecture
+curl -X POST http://localhost:8003/architecture/$PROJECT_ID/approve \
+  -H "Content-Type: application/json" \
+  -d '{"approved_by": "Rohitash"}'
+
+# Step 7: Get deployment decision
+curl -X POST http://localhost:8004/deployment-decision/$PROJECT_ID
+
+# Step 8: Generate SOW (Claude Haiku — takes 10-30s)
+curl -X POST http://localhost:8005/generate-sow/$PROJECT_ID
+
+# Step 9: Review and approve SOW
+curl http://localhost:8005/sow/$PROJECT_ID
+curl -X POST http://localhost:8005/sow/$PROJECT_ID/approve \
+  -H "Content-Type: application/json" \
+  -d '{"approved_by": "Rohitash"}'
+
+# Step 10: Generate and approve HLR
+curl -X POST http://localhost:8005/generate-hlr/$PROJECT_ID
+curl -X POST http://localhost:8005/hlr/$PROJECT_ID/approve \
+  -H "Content-Type: application/json" \
+  -d '{"approved_by": "Rohitash"}'
+
+# Step 11: Run Claude Code (after Gate 2 — needs gh CLI + GitHub token)
+python 05-agents/claude-code-runner/run.py $PROJECT_ID
+```
+
+---
+
+### Level 4 — Full End-to-End Test (automated)
+
+Runs the entire pipeline automatically with a sample MOM.
+
+```bash
+# Prerequisites: all 5 services running (make local), ANTHROPIC_API_KEY set
+pip install httpx
+
+# Full pipeline (all steps)
+PYTHONUTF8=1 python 05-agents/test_e2e.py
+
+# Week 1 only (stops after Gate 1)
+PYTHONUTF8=1 python 05-agents/test_e2e.py --week1-only
+
+# Week 2 + documents (on an existing Gate 1-approved project)
+PYTHONUTF8=1 python 05-agents/test_e2e.py --project-id 2026-03-01-a1b2c3d4
+
+# Documents only (SOW + HLR on an existing Gate 1-approved project)
+PYTHONUTF8=1 python 05-agents/test_e2e.py --project-id 2026-03-01-a1b2c3d4 --documents-only
+
+# Skip documents (Week 1 + 2 only)
+PYTHONUTF8=1 python 05-agents/test_e2e.py --skip-documents
+```
+
+Expected output:
+
+```
+WEEK 1: MOM -> Transcript -> PRD -> Gate 1
+STEP 0: Checking Week 1 services...
+  OK meeting-processor (port 8001) is healthy
+  OK requirements-agent (port 8002) is healthy
+STEP 1: Processing MOM document...
+  OK project_id: 2026-03-01-a1b2c3d4
+STEP 2: Extracting requirements (Claude Haiku)...
+  OK project_type: fullstack (high confidence)
+  OK LLM cost: $0.0148
+STEP 4: Gate 1 -- Approving PRD...
+  OK Approved by: Rohitash
+WEEK 1 COMPLETE
+
+WEEK 2: Architecture Generation -> Gate 2 -> Deployment Decision
+STEP 5 (pre): Checking Week 2 services...
+  OK architecture-agent (port 8003) is healthy
+  OK devops-brain (port 8004) is healthy
+STEP 5: Generating architecture (Claude Sonnet)...
+  OK infra_spec.compute_type: fargate-service
+  OK LLM cost: $0.0420
+STEP 7: Gate 2 -- Approving architecture...
+  OK Approved by: Rohitash
+STEP 8: Getting deployment decision (devops-brain)...
+  OK github_workflow: python-api.yml
+  OK terraform_modules: ["ecr-repo", "ecs-service", "rds-postgres"]
+WEEK 2 COMPLETE
+
+ALL STEPS PASSED
+```
+
+**Files created in `05-agents/ade-data/{project_id}/`:**
+
+```
+original-input.txt                 ← raw MOM text
+transcript.md                      ← Claude-cleaned structured MOM
+metadata.json
+requirements.json                  ← PRD (Claude Haiku)
+requirements-approved.json         ← Gate 1 approval record
+architecture/CLAUDE.md             ← Claude Code instruction file
+architecture/infra-spec.json       ← machine-readable infra spec
+architecture/blueprint.md          ← human-readable summary
+architecture/architecture-approved.json  ← Gate 2 approval record
+devops/deployment-decision.json    ← DeploymentDecision (compute type, workflow, etc.)
+documents/sow.docx                 ← Statement of Work (Word doc)
+documents/sow-content.json         ← SOW structured content (Claude's output)
+documents/sow-approved.json        ← SOW approval record
+documents/hlr.docx                 ← High Level Response (Word doc)
+documents/hlr-content.json         ← HLR structured content
+documents/hlr-approved.json        ← HLR approval record
+llm-calls.jsonl                    ← all Claude call logs (tokens, cost, latency)
+```
+
+---
+
+### Level 5 — AWS Integration Test (real S3)
+
+```bash
+# Create the shared S3 bucket once
+aws s3 mb s3://exotica-ade-data --region ca-central-1
+
+# Fill in .env.production (leave LOCAL_STORAGE_PATH absent → uses real S3)
+# Start in prod-test mode
+make prod-test
+PYTHONUTF8=1 python 05-agents/test_e2e.py
+
+# Verify files went to S3
+aws s3 ls s3://exotica-ade-data/ --recursive
 ```
 
 ---
 
 ## External Integrations
 
-All integrations and where to configure them:
+### 1. Anthropic (Claude API) — Required for real output
 
-### 1. Anthropic (Claude API) — REQUIRED NOW
-
-Used by: meeting-processor (transcript cleaning), requirements-agent (PRD extraction)
-
-**Where to set:**
+**Set once** in the root `.env.local`:
 ```
-05-agents/meeting-processor/.env    →  ANTHROPIC_API_KEY=sk-ant-...
-05-agents/requirements-agent/.env   →  ANTHROPIC_API_KEY=sk-ant-...
+ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-**Get your key:** https://console.anthropic.com → API Keys
+All 4 services pick it up automatically.
 
-**Without this key:** Both services fall back gracefully — meeting-processor returns the raw text unformatted, requirements-agent returns a mock PRD. The e2e test still passes. Set the key when you want real Claude output.
+**Without this key:** Services run in mock mode — transcript won't be cleaned by Claude, PRD will be mocked, architecture won't be generated. Health checks and service startup still work.
 
 **Models used:**
-- `claude-haiku-4-5-20251001` — transcript cleaning + PRD extraction (cheap, fast)
-- `claude-sonnet-4-6` — architecture generation (Week 2, more expensive)
-
-**Cost estimate per project run:** ~$0.01–0.03 (Haiku is very cheap at $0.25/1M input tokens)
+- `claude-haiku-4-5-20251001` — transcript cleaning + PRD extraction + SOW + HLR (~$0.01/project)
+- `claude-sonnet-4-6` — architecture generation (~$0.04/project)
 
 ---
 
-### 2. AWS — REQUIRED for Production, Optional for Local Dev
+### 2. AWS — Required for production, optional for local dev
 
-Used by: meeting-processor and requirements-agent (S3 storage), GitHub Actions (cross-account deploy)
+**Local dev:** `LOCAL_STORAGE_PATH=/tmp/ade-data` (set in root `.env.local`). No AWS credentials needed.
 
-#### 2a. S3 Storage (both services)
+**Production:** Unset `LOCAL_STORAGE_PATH` → services use S3 bucket `exotica-ade-data`.
 
-**Local dev — no AWS needed:** Set `LOCAL_STORAGE_PATH=/tmp/ade-data` in both `.env` files. All files go to your local filesystem. This is the default in docker-compose.yml.
-
-**Production:** Remove `LOCAL_STORAGE_PATH` from env. Services use `boto3` with your AWS credentials.
-
+**Cross-account deploy role:** For each new client, send them `07-aws-setup/client-deploy-role.json` + `07-aws-setup/setup-instructions.md`. They create the `ExoticaDeployRole` in their AWS account. GitHub Actions assumes it via:
 ```
-05-agents/meeting-processor/.env    →  S3_BUCKET=exotica-ade-data
-                                        AWS_REGION=ca-central-1
-                                        LOCAL_STORAGE_PATH=   (blank = use real S3)
-05-agents/requirements-agent/.env   →  S3_BUCKET=exotica-ade-data
-                                        AWS_REGION=ca-central-1
-                                        LOCAL_STORAGE_PATH=
-```
-
-**AWS credentials for S3:** Configure via `aws configure` or set environment variables:
-```
-AWS_ACCESS_KEY_ID=...
-AWS_SECRET_ACCESS_KEY=...
-AWS_REGION=ca-central-1
-```
-The IAM user/role needs: `s3:PutObject`, `s3:GetObject`, `s3:ListBucket` on `exotica-ade-data`.
-
-Create the S3 bucket once:
-```bash
-aws s3 mb s3://exotica-ade-data --region ca-central-1
-```
-
-#### 2b. Cross-Account Deploy Role (for client deploys)
-
-**For each new client:** Send them `07-aws-setup/client-deploy-role.json` + `07-aws-setup/setup-instructions.md`.
-They create the role in their AWS account. You get back their Role ARN.
-
-**In GitHub Actions (Week 2):** Set these repo variables per client project:
-```
-CLIENT_AWS_ACCOUNT_ID   = 123456789012
-CLIENT_NAME             = acme          (matches ExternalId: exotica-acme)
-AWS_REGION              = ca-central-1
-APP_NAME                = acme-portal
-ENVIRONMENT             = production
-```
-
-**Test role assumption manually:**
-```bash
-aws sts assume-role \
-  --role-arn arn:aws:iam::CLIENT_ACCOUNT_ID:role/ExoticaDeployRole \
-  --role-session-name ExoticaTest \
-  --external-id exotica-CLIENT_NAME
+role-to-assume: arn:aws:iam::{CLIENT_ACCOUNT_ID}:role/ExoticaDeployRole
+external-id: exotica-{CLIENT_NAME}
 ```
 
 ---
 
-### 3. OpenAI (Whisper) — REQUIRED for Mode 1 Audio Upload (Week 2)
+### 3. GitHub (for Claude Code Runner)
 
-Used by: meeting-processor (audio file transcription — mp3, mp4, wav)
-
-**Where to set:**
-```
-05-agents/meeting-processor/.env    →  OPENAI_API_KEY=sk-...
-                                        WHISPER_MODE=api       (default: uses OpenAI API)
-                                     or WHISPER_MODE=local     (self-hosted faster-whisper, HIPAA clients)
-```
-
-**Get your key:** https://platform.openai.com/api-keys
-
-**Not needed for Week 1** — Mode 2 (MOM upload) has no audio dependency.
-
----
-
-### 4. GitHub (gh CLI + token) — REQUIRED for Architecture Agent (Week 2)
-
-Used by: architecture-agent (creates client project repos), claude-code-runner (clones repo, opens PR)
-
-**Where to set:**
-```
-05-agents/architecture-agent/.env   →  GITHUB_TOKEN=ghp_...
-                                        GITHUB_ORG=exotica-it
-05-agents/claude-code-runner/.env   →  GITHUB_TOKEN=ghp_...
-```
-
-**Get a token:** GitHub → Settings → Developer settings → Personal access tokens → Classic
-Scopes needed: `repo`, `workflow`, `admin:org` (to create org repos)
-
-**Or use gh CLI:**
-```bash
-gh auth login
-```
-
----
-
-### 5. N8N Webhook (Gate 1 → Gate 2 trigger) — OPTIONAL until Week 4
-
-Used by: requirements-agent (fires webhook when Gate 1 is approved)
-
-**Where to set:**
-```
-05-agents/requirements-agent/.env   →  GATE1_WEBHOOK_URL=https://your-n8n.example.com/webhook/gate1
-```
-
-**Without this:** Gate 1 approval works fine — it just doesn't auto-trigger the next step. You trigger the architecture agent manually (or via curl) in the meantime.
-
-**Week 4:** N8N deployed on Exotica internal AWS. All 5 webhooks wired automatically.
-
----
-
-### 6. Slack — OPTIONAL until Week 2
-
-Used by: GitHub Actions (deploy notifications — Week 2+)
-
-**Where to set:** In GitHub repo secrets (not in `.env` files):
-```
-SLACK_WEBHOOK_URL   →  https://hooks.slack.com/services/...
-```
-
-**Get a webhook:** Slack → Your Workspace → Apps → Incoming Webhooks
-
----
-
-## Testing Guide
-
-### Level 1 — Unit Tests (no external services needed)
-
-All tests use mocks. No API keys, no Docker, no AWS required.
+Used by `05-agents/claude-code-runner/run.sh` to clone repos and open PRs.
 
 ```bash
-# Meeting Processor
-cd 05-agents/meeting-processor
-pip install -r requirements.txt
-pytest --cov=app tests/ -v
-
-# Requirements Agent
-cd 05-agents/requirements-agent
-pip install -r requirements.txt
-pytest --cov=app tests/ -v
-
-# Scaffold templates
-cd 02-templates/python-fastapi
-pip install -r requirements-dev.txt aiosqlite
-pytest --cov=app tests/ -v
-
-cd 02-templates/scraper-pipeline
-pip install -r requirements.txt
-pytest tests/ -v
-```
-
-Expected: all tests pass. No external calls made.
-
----
-
-### Level 2 — Docker Compose (no API keys needed)
-
-Tests that services start, connect to their dependencies, and return healthy.
-
-```bash
-# Python FastAPI template
-cd 02-templates/python-fastapi
-docker-compose up
-# Expect: api + db both healthy. Visit http://localhost:8000/health → {"status":"healthy"}
-
-# Next.js template
-cd 02-templates/nextjs-frontend
-docker-compose up
-# Expect: web starts on port 3000. Visit http://localhost:3000
-
-# Scraper template
-cd 02-templates/scraper-pipeline
-docker-compose up
-# Expect: db starts healthy, scraper connects, runs, exits 0
-
-# Meeting Processor (no API key — returns raw text, still works)
-cd 05-agents/meeting-processor
-cp .env.example .env
-docker-compose up
-curl http://localhost:8001/health
-# → {"status":"healthy","storage_mode":"local"}
-
-# Requirements Agent
-cd 05-agents/requirements-agent
-cp .env.example .env
-docker-compose up
-curl http://localhost:8002/health
-# → {"status":"healthy","storage_mode":"local"}
+gh auth login   # or set GITHUB_TOKEN in the environment
 ```
 
 ---
 
-### Level 3 — Live Claude API Test (requires ANTHROPIC_API_KEY)
+### 4. OpenAI Whisper — Week 3 (audio upload)
 
-Tests the actual Claude Haiku integration for transcript cleaning and PRD extraction.
-
-```bash
-# 1. Set your API key in both .env files
-echo "ANTHROPIC_API_KEY=sk-ant-YOUR_KEY" >> 05-agents/meeting-processor/.env
-echo "ANTHROPIC_API_KEY=sk-ant-YOUR_KEY" >> 05-agents/requirements-agent/.env
-
-# 2. Start both services
-cd 05-agents/meeting-processor && docker-compose up -d
-cd ../requirements-agent && docker-compose up -d
-
-# 3. Test meeting processor — paste text
-curl -X POST http://localhost:8001/process-meeting \
-  -F "transcript_text=Meeting on March 1 2026. Attendees: Rohit, Alice Chen (client). We discussed building a delivery tracking portal. Client needs drivers to update delivery status from mobile. Admin dashboard to view all orders. 50 drivers, 200 orders/day. AWS ca-central-1 only."
-
-# Response: { "project_id": "2026-03-01-XXXXXXXX", "clean_transcript": "## Meeting Details...", ... }
-# Save the project_id
-
-# 4. Test with a real file
-curl -X POST http://localhost:8001/process-meeting \
-  -F "mom_file=@/path/to/your-meeting-notes.pdf"
-
-# 5. Extract requirements
-curl -X POST http://localhost:8002/extract-requirements/YOUR_PROJECT_ID
-# → { "requirements": { "project_type": "fullstack", "user_stories": [...], ... } }
-
-# 6. Approve Gate 1
-curl -X POST http://localhost:8002/requirements/YOUR_PROJECT_ID/approve \
-  -H "Content-Type: application/json" \
-  -d '{"approved_by": "Rohitash", "notes": "Looks good"}'
-```
+Set `OPENAI_API_KEY` in `05-agents/meeting-processor/.env.local` when Mode 1 (audio upload) is implemented.
 
 ---
 
-### Level 4 — Full End-to-End Test
+### 5. N8N webhooks — Week 4
 
-Runs the complete Week 1 pipeline automatically with a sample MOM.
+Webhook URLs go in per-service `.env.local` files (not the root one):
+- `GATE1_WEBHOOK_URL` → requirements-agent + meeting-processor
+- `GATE2_WEBHOOK_URL` → architecture-agent
+- `GATE_SOW_WEBHOOK_URL` → documents-agent
+- `GATE_HLR_WEBHOOK_URL` → documents-agent
 
-```bash
-# Prerequisites: both services running (Level 3 setup above)
-pip install httpx
-python 05-agents/test_e2e.py
-```
-
-Expected output:
-```
-STEP 0: Checking services...
-  ✓ meeting-processor (port 8001) is healthy
-  ✓ requirements-agent (port 8002) is healthy
-STEP 1: Processing MOM document...
-  ✓ project_id: 2026-03-01-a1b2c3d4
-STEP 2: Extracting requirements (Claude Haiku)...
-  ✓ project_type: fullstack (high confidence)
-  ✓ LLM cost: $0.0148
-STEP 3: Retrieving PRD...
-  ✓ PRD retrieved, approved=False
-STEP 4: Gate 1 — Approving PRD...
-  ✓ Approved by: Rohitash
-STEP 5: Verifying Gate 1 state...
-  ✓ requirements.approved = True
-ALL STEPS PASSED — Week 1 Pipeline Validated
-```
-
-**Files created in `/tmp/ade-data/{project_id}/` after a successful run:**
-```
-original-input.txt        ← raw input
-transcript.md             ← Claude-cleaned structured MOM
-metadata.json             ← project_id, word_count, timestamps
-requirements.json         ← full PRD JSON from Claude Haiku
-requirements-approved.json ← Gate 1 approval record
-llm-calls.jsonl           ← token counts, costs, latencies
-```
+Leave blank until N8N is deployed on Exotica internal AWS.
 
 ---
 
-### Level 5 — AWS Integration Test (requires AWS credentials)
+### 6. Slack — GitHub Actions notifications
 
-Tests real S3 storage instead of local filesystem.
-
-```bash
-# 1. Create S3 bucket (one-time)
-aws s3 mb s3://exotica-ade-data --region ca-central-1
-
-# 2. Update .env — remove LOCAL_STORAGE_PATH
-sed -i 's/LOCAL_STORAGE_PATH=.*/LOCAL_STORAGE_PATH=/' 05-agents/meeting-processor/.env
-sed -i 's/LOCAL_STORAGE_PATH=.*/LOCAL_STORAGE_PATH=/' 05-agents/requirements-agent/.env
-
-# 3. Restart services and run e2e test
-docker-compose restart
-python 05-agents/test_e2e.py
-
-# 4. Verify files in S3
-aws s3 ls s3://exotica-ade-data/ --recursive
-```
+Set `SLACK_WEBHOOK_URL` as a **GitHub repo secret** (not in `.env` files) on each client project.
 
 ---
 
-### Level 6 — AWS Cross-Account Role Test
+## Week 3 — What's Coming
 
-Verifies the client CloudFormation template works.
-
-```bash
-# 1. Deploy the CloudFormation stack in a test AWS account
-aws cloudformation deploy \
-  --template-file 07-aws-setup/client-deploy-role.json \
-  --stack-name ExoticaDeployRole-Test \
-  --parameter-overrides \
-    ExoticaAWSAccountId=YOUR_EXOTICA_ACCOUNT_ID \
-    ClientName=testclient \
-    AWSRegion=ca-central-1 \
-  --capabilities CAPABILITY_NAMED_IAM \
-  --region ca-central-1
-
-# 2. Get the role ARN from outputs
-aws cloudformation describe-stacks \
-  --stack-name ExoticaDeployRole-Test \
-  --query "Stacks[0].Outputs[?OutputKey=='RoleARN'].OutputValue" \
-  --output text
-
-# 3. Test role assumption from Exotica account
-aws sts assume-role \
-  --role-arn arn:aws:iam::TEST_ACCOUNT_ID:role/ExoticaDeployRole \
-  --role-session-name ExoticaTest \
-  --external-id exotica-testclient
-
-# Success = JSON with AssumedRoleUser + Credentials
-```
+- **Real SOW/HLR templates** — replace `05-agents/documents-agent/templates/*.docx` with branded Exotica templates
+- **Terraform modules** — ECR, ECS service, RDS, CloudFront, S3 static hosting
+- **Mode 1** — audio file upload (mp3/mp4/wav) via OpenAI Whisper in meeting-processor
+- **GitHub Actions: `scraper-task.yml`** — scheduled ECS task deploy pipeline (stub exists)
+- **GitHub Actions: `frontend-static.yml`** — S3/CloudFront deploy pipeline (stub exists)
 
 ---
 
-## Environment Variables — Complete Reference
-
-### meeting-processor (`05-agents/meeting-processor/.env`)
-
-| Variable | Required | Default | Where to get |
-|----------|----------|---------|--------------|
-| `ANTHROPIC_API_KEY` | For real Claude output | *(empty = mock mode)* | console.anthropic.com |
-| `CLAUDE_CLEANING_MODEL` | No | `claude-haiku-4-5-20251001` | — |
-| `LOCAL_STORAGE_PATH` | Dev only | `/tmp/ade-data` | Any local path |
-| `S3_BUCKET` | Prod only | `exotica-ade-data` | Create in AWS S3 |
-| `AWS_REGION` | Prod only | `ca-central-1` | Your AWS region |
-| `OPENAI_API_KEY` | Week 2 (audio) | *(empty)* | platform.openai.com |
-| `WHISPER_MODE` | Week 2 | `api` | `api` or `local` |
-| `MAX_FILE_SIZE_MB` | No | `50` | — |
-| `DEBUG` | No | `false` | — |
-| `ENVIRONMENT` | No | `production` | `development` / `production` |
-
-### requirements-agent (`05-agents/requirements-agent/.env`)
-
-| Variable | Required | Default | Where to get |
-|----------|----------|---------|--------------|
-| `ANTHROPIC_API_KEY` | For real Claude output | *(empty = mock mode)* | console.anthropic.com |
-| `CLAUDE_EXTRACTION_MODEL` | No | `claude-haiku-4-5-20251001` | — |
-| `LOCAL_STORAGE_PATH` | Dev only | `/tmp/ade-data` | Same path as meeting-processor |
-| `S3_BUCKET` | Prod only | `exotica-ade-data` | Same bucket as meeting-processor |
-| `AWS_REGION` | Prod only | `ca-central-1` | — |
-| `REQUIREMENTS_PROMPT_PATH` | No | *(auto-finds 01-prompts/ file)* | Path to prompt `.md` file |
-| `GATE1_WEBHOOK_URL` | Week 4 (N8N) | *(empty = no webhook)* | Your N8N instance URL |
-| `DEBUG` | No | `false` | — |
-| `ENVIRONMENT` | No | `production` | — |
-
----
-
-## Quick Setup — Minimum to Run Week 1
-
-```bash
-# 1. Clone (already done)
-cd exotica-delivery-engine
-
-# 2. Set up meeting-processor
-cd 05-agents/meeting-processor
-cp .env.example .env
-# Edit .env — add ANTHROPIC_API_KEY if you want real cleaning (optional)
-docker-compose up -d
-
-# 3. Set up requirements-agent
-cd ../requirements-agent
-cp .env.example .env
-# Edit .env — add same ANTHROPIC_API_KEY (optional)
-docker-compose up -d
-
-# 4. Verify both healthy
-curl http://localhost:8001/health
-curl http://localhost:8002/health
-
-# 5. Run e2e test
-cd ..
-python test_e2e.py
-```
-
-**Without `ANTHROPIC_API_KEY`:** Both services work in mock mode. The transcript won't be cleaned and the PRD will be a mock. Set the key to get real output.
-
----
-
-## Week 2 — What's Coming
-
-The next commit builds:
-
-- **Mode 1:** Add audio file upload (mp3/mp4/wav) to meeting-processor via OpenAI Whisper
-- **Architecture Agent** (port 8003): reads approved PRD → Claude Sonnet → fills CLAUDE.md → creates GitHub repo
-- **Claude Code Runner** (`run.sh`): clones repo → `claude --dangerously-skip-permissions` → opens PR
-- **DevOps Brain** (port 8004): reads infra-spec.json → returns `DeploymentDecision` JSON
-- **python-api.yml**: first reusable GitHub Actions workflow — full deploy pipeline
-
----
-
-*Exotica IT Solutions | London, Ontario, Canada | ADE v1 | Internal confidential*
+*Exotica IT Solutions | London, Ontario, Canada | ADE v2 | Internal confidential*

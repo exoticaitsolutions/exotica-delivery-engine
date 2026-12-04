@@ -1,15 +1,25 @@
 """
-Configuration from environment variables.
+Application configuration.
+Loads .env first (base defaults), then .env.{ENVIRONMENT} on top (overrides).
 """
 
-from pydantic_settings import BaseSettings
+import os
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
+
+_env = os.environ.get("ENVIRONMENT", "local")
 
 
 class Settings(BaseSettings):
-    """Scraper pipeline settings."""
+    model_config = SettingsConfigDict(
+        env_file=(".env", f".env.{_env}"),
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore",
+    )
 
     SCRAPER_NAME: str = "exotica-scraper"
+    ENVIRONMENT: str = _env
 
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@db:5432/scraper"
@@ -25,10 +35,6 @@ class Settings(BaseSettings):
 
     # Optional proxy
     PROXY_URL: Optional[str] = None
-
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
 
 
 settings = Settings()

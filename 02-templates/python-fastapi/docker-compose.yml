@@ -1,15 +1,19 @@
 version: "3.9"
 
+# Local development only.
+# How env files work:
+#   .env         -- base defaults (committed, no secrets)
+#   .env.local   -- your local overrides (gitignored, has real DB URL etc)
+#   docker-compose passes both into the container. .env.local values win.
+
 services:
   api:
     build: .
     ports:
       - "8000:8000"
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/app
-      - DEBUG=true
-      - ENVIRONMENT=development
-      - CORS_ORIGINS=["http://localhost:3000"]
+    env_file:
+      - .env
+      - .env.local
     depends_on:
       db:
         condition: service_healthy

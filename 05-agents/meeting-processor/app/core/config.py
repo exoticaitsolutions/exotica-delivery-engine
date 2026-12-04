@@ -1,12 +1,31 @@
-"""Application configuration from environment variables."""
+"""
+Application configuration.
+Loads .env first (base defaults), then .env.{ENVIRONMENT} on top (overrides).
+Set ENVIRONMENT=local (dev) or ENVIRONMENT=production before starting the service.
+"""
 
-from pydantic_settings import BaseSettings
+import os
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
+
+# Read ENVIRONMENT from the shell BEFORE pydantic-settings initialises.
+# This selects which secondary .env file to layer on top of .env.
+_env = os.environ.get("ENVIRONMENT", "local")
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        # .env = base defaults (committed, no secrets)
+        # .env.local or .env.production = overrides (gitignored, has real keys)
+        # Later entries win on conflict. Missing files silently ignored.
+        env_file=(".env", f".env.{_env}"),
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore",
+    )
+
     DEBUG: bool = False
-    ENVIRONMENT: str = "production"
+    ENVIRONMENT: str = _env
 
     # Claude API
     ANTHROPIC_API_KEY: str = ""
@@ -16,18 +35,18 @@ class Settings(BaseSettings):
     # S3 / Storage
     S3_BUCKET: str = "exotica-ade-data"
     AWS_REGION: str = "ca-central-1"
-    # When set, saves to local filesystem instead of S3 (dev mode)
-    LOCAL_STORAGE_PATH: Optional[str] = "/tmp/ade-data"
+    # Set in .env.local → uses local filesystem. Unset in .env.production → uses real S3.
+    LOCAL_STORAGE_PATH: Optional[str] = None
 
-    # Webhook
+    # Webhook (N8N Gate 1 trigger — Week 4)
     GATE1_WEBHOOK_URL: Optional[str] = None
 
     # File limits
     MAX_FILE_SIZE_MB: int = 50
 
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
+    # Week 2: audio upload via OpenAI Whisper
+    OPENAI_API_KEY: str = ""
+    WHISPER_MODE: str = "api"  # "api" = OpenAI, "local" = faster-whisper
 
 
 settings = Settings()

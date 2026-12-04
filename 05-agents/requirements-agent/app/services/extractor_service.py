@@ -97,7 +97,7 @@ Output ONLY the JSON object. Start with {{ and end with }}. No other text."""
         return prd_dict, llm_log
 
     except Exception as e:
-        logger.error(f"[{project_id}] Claude API error: {e}", exc_info=True)
+        logger.exception("[{}] Claude API error: {}", project_id, e)
         raise
 
 

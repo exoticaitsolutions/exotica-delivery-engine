@@ -1,0 +1,27 @@
+# ADE local development environment
+# Starts all pipeline services together from the repo root.
+#
+# Usage:
+#   docker compose -f docker-compose.dev.yml up -d    # start (detached)
+#   docker compose -f docker-compose.dev.yml down     # stop
+#   docker compose -f docker-compose.dev.yml logs -f  # tail logs
+#
+# Or just use: make up / make down / make logs  (see Makefile)
+#
+# Services included:
+#   meeting-processor    http://localhost:8001
+#   requirements-agent   http://localhost:8002
+#   architecture-agent   http://localhost:8003
+#   devops-brain         http://localhost:8004
+#   documents-agent      http://localhost:8005
+#
+# Each service still loads its own .env and .env.local files
+# (paths are resolved relative to each service's directory).
+# See 05-agents/meeting-processor/.env.local.example for setup.
+
+include:
+  - path: 05-agents/meeting-processor/docker-compose.yml
+  - path: 05-agents/requirements-agent/docker-compose.yml
+  - path: 05-agents/architecture-agent/docker-compose.yml
+  - path: 05-agents/devops-brain/docker-compose.yml
+  - path: 05-agents/documents-agent/docker-compose.yml

@@ -1,19 +1,23 @@
 version: "3.9"
 
+# Local development only.
+# For production: services run on ECS. Env vars come from ECS task definition + Secrets Manager.
+#
+# Env file loading order (last one wins):
+#   .env                    -- service base defaults (committed, no secrets)
+#   ../../.env.local        -- ROOT shared secrets (ONE file to fill: ANTHROPIC_API_KEY etc.)
+#   .env.local              -- service-specific overrides (webhook URLs, etc.)
+
 services:
   requirements-agent:
     build: .
     ports:
       - "8002:8002"
-    environment:
-      - DEBUG=true
-      - ENVIRONMENT=development
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - LOCAL_STORAGE_PATH=/tmp/ade-data
-      - S3_BUCKET=exotica-ade-data
-      - AWS_REGION=ca-central-1
-      - GATE1_WEBHOOK_URL=${GATE1_WEBHOOK_URL:-}
+    env_file:
+      - .env
+      - ../../${ENV_OVERLAY:-.env.local}
+      - ${ENV_OVERLAY:-.env.local}
     volumes:
       - .:/app
-      - /tmp/ade-data:/tmp/ade-data
+      - ../ade-data:/tmp/ade-data
     command: uvicorn app.main:app --host 0.0.0.0 --port 8002 --reload

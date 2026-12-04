@@ -38,7 +38,7 @@ async def add_process_time(request: Request, call_next):
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(f"Unhandled exception {request.method} {request.url}: {exc}", exc_info=True)
+    logger.exception("Unhandled exception {} {}: {}", request.method, request.url, exc)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 app.include_router(router)

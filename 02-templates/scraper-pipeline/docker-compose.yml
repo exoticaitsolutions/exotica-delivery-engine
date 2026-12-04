@@ -1,13 +1,14 @@
 version: "3.9"
 
+# Local development only.
+# .env = base defaults | .env.local = your local overrides (gitignored)
+
 services:
   scraper:
     build: .
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/scraper
-      - TARGET_URL=https://example.com
-      - MAX_PAGES=3
-      - HEADLESS=true
+    env_file:
+      - .env
+      - .env.local
     depends_on:
       db:
         condition: service_healthy
