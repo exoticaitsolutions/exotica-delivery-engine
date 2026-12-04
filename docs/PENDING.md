@@ -34,6 +34,16 @@ Owner "You" means only the repo owner can do it (accounts, keys, decisions).
 - Runner: branch renamed `ade/initial-scaffold`; refuses to commit changes to
   `.github/`, `infra/`, `deploy.yaml`, the kit or `CLAUDE.md` (tested on 8 cases).
 
+## Done on 2026-12-04: gates, LLM hygiene, CI, dependencies
+
+- Dependencies upgraded for known vulnerabilities (starlette via FastAPI
+  0.115 → 0.165, python-multipart, pdfplumber/pdfminer, pytest) in all
+  services and both Python templates; `pip-audit` now clean. Services moved to
+  lifespan handlers.
+- Service tests: 26 → 64, offline by construction. Template: 26 tests, 98%.
+- `test_e2e.py` needs `ADE_API_TOKEN`; it accepts open-question assumptions
+  automatically (E2E only) and approves by hash.
+
 ## P0 — today
 
 | # | Item | Ref | Owner | Effort |
@@ -49,11 +59,11 @@ Owner "You" means only the repo owner can do it (accounts, keys, decisions).
 | 4 | ~~Stop tracking `.env` files, UTF-8 examples, `aiosqlite`~~ Done 2026-12-04: no real `.env` is tracked (history cleanup), 4 example files re-saved as UTF-8, `aiosqlite` in dev requirements | M7 | — | — |
 | 5 | Commit Week 2 code and today's changes on `rohit_dev` (4 local commits not yet pushed) and push; open a PR into `master` | H7 | Claude, after 1–2 | S |
 | 6 | Protect `master`: require PR and passing checks. Enable Dependabot security updates | M6 | You | S |
-| 7 | CI for the ADE repo: per-service `pytest`, gitleaks, `pip-audit` | M6 | Claude | S–M |
-| 8 | Gate 1 refuses approval while high-impact `open_questions` are unanswered | H5 | Claude | S–M |
-| 9 | Gates, short-term fix: bind to `127.0.0.1`, explicit CORS origins, API token, `approved_by` taken from the token, approval cleared when the PRD is edited | C4, H3 | Claude | M |
-| 10 | LLM hygiene: correct Haiku pricing, fail instead of saving on `max_tokens`, mocks only in tests | M1, M2 | Claude | S |
-| 11a | Gate approvals bound to content: store `sha256` of the approved PRD/architecture; runner refuses if the hash changed; edits reset approval | Guardrail 2, H3 | Claude | S–M |
+| 7 | ~~CI for the ADE repo~~ Done 2026-12-04: `agents-ci.yml` (shared-module copy check, tests per service, template lint/tests/coverage, `pip-audit`) and `secrets-scan.yml` (gitleaks, full history). Not yet run on GitHub | M6 | — | — |
+| 8 | ~~Gate 1 and open questions~~ Done 2026-12-04: approval refused while any open question has no answer or explicitly accepted assumption; new endpoint to resolve them | H5 | — | — |
+| 9 | ~~Gates short-term fix~~ Done 2026-12-04: token auth on every endpoint except `/health` (hashed tokens, fails closed), approver taken from the token, CORS empty by default, ports bound to `127.0.0.1`, edits make approvals stale | C4, H3 | — | — |
+| 10 | ~~LLM hygiene~~ Done 2026-12-04: price table (Haiku 4.5 was costed 4x too low), truncated or refused output fails instead of saving, mock output only with `ADE_ALLOW_MOCK_LLM=true`, no silent fallback to uncleaned transcripts, loguru `diagnose` off | M1, M2 | — | — |
+| 11a | ~~Approvals bound to content~~ Done 2026-12-04: Gate 1, Gate 2, SOW and HLR approvals carry the reviewed `content_sha256`; architecture and documents build only from a still-current Gate 1 snapshot; the runner refuses a `CLAUDE.md` that differs from the Gate 2 hash | Guardrail 2, H3 | — | — |
 | 11 | Trial the new runner once on a throwaway repo with `ADE_MAX_BUDGET_USD=2`, to confirm the CLI flags and hook on a real run | — | You (calls live services) | S |
 
 ## P2 — next 2–4 weeks

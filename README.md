@@ -250,51 +250,57 @@ make down
 ```bash
 make local
 
+# Every call except /health needs your ADE token (its hash is in ADE_API_TOKENS,
+# see .env.local.example). Approvals are recorded in the token owner's name.
+export ADE_API_TOKEN=<your token>
+AUTH="Authorization: Bearer $ADE_API_TOKEN"
+
+# Approve exactly the version you reviewed: the services return content_sha256
+# with each GET and refuse an approval for any other version (409).
+approve() {  # approve <GET url> <approve url> [notes]
+  local hash
+  hash=$(curl -s -H "$AUTH" "$1" | python -c "import json,sys;print(json.load(sys.stdin)['content_sha256'])")
+  curl -X POST "$2" -H "$AUTH" -H "Content-Type: application/json" \
+    -d "{\"content_sha256\": \"$hash\", \"notes\": \"${3:-}\"}"
+}
+
 # Step 1: Submit a MOM document
-curl -X POST http://localhost:8001/process-meeting \
+curl -X POST http://localhost:8001/process-meeting -H "$AUTH" \
   -F "transcript_text=Meeting March 1 2026. Client: Acme Logistics. Need driver portal, admin dashboard. 50 drivers, 200 orders/day. AWS ca-central-1."
 
 # → { "project_id": "2026-03-01-a1b2c3d4", "clean_transcript": "...", ... }
-# Save the project_id
-
 export PROJECT_ID=2026-03-01-a1b2c3d4
 
-# Step 2: Extract PRD
-curl -X POST http://localhost:8002/extract-requirements/$PROJECT_ID
+# Step 2: Extract PRD, then review it (note unresolved_open_questions)
+curl -X POST -H "$AUTH" http://localhost:8002/extract-requirements/$PROJECT_ID
+curl -H "$AUTH" http://localhost:8002/requirements/$PROJECT_ID
 
-# Step 3: Gate 1 — approve PRD
-curl -X POST http://localhost:8002/requirements/$PROJECT_ID/approve \
-  -H "Content-Type: application/json" \
-  -d '{"approved_by": "Rohitash", "notes": "Looks good"}'
+# Step 3: Resolve every open question: answer it, or accept its stated assumption
+# (or -d '{"accept_assumption": true}')
+curl -X POST -H "$AUTH" -H "Content-Type: application/json" \
+  http://localhost:8002/requirements/$PROJECT_ID/open-questions/OQ-001 \
+  -d '{"answer": "Only admins can cancel orders"}'
 
-# Step 4: Generate architecture (Claude Sonnet — takes 30-90s)
-curl -X POST http://localhost:8003/generate-architecture/$PROJECT_ID
+# Step 4: Gate 1 — approve the PRD you reviewed
+approve http://localhost:8002/requirements/$PROJECT_ID \
+        http://localhost:8002/requirements/$PROJECT_ID/approve "Looks good"
 
-# Step 5: Review architecture
-curl http://localhost:8003/architecture/$PROJECT_ID
+# Step 5: Generate architecture (Claude Sonnet — takes 30-90s), then review it
+curl -X POST -H "$AUTH" http://localhost:8003/generate-architecture/$PROJECT_ID
+curl -H "$AUTH" http://localhost:8003/architecture/$PROJECT_ID
 
-# Step 6: Gate 2 — approve architecture
-curl -X POST http://localhost:8003/architecture/$PROJECT_ID/approve \
-  -H "Content-Type: application/json" \
-  -d '{"approved_by": "Rohitash"}'
+# Step 6: Gate 2 — approve the CLAUDE.md, infra-spec and blueprint you reviewed
+approve http://localhost:8003/architecture/$PROJECT_ID \
+        http://localhost:8003/architecture/$PROJECT_ID/approve
 
 # Step 7: Get deployment decision
-curl -X POST http://localhost:8004/deployment-decision/$PROJECT_ID
+curl -X POST -H "$AUTH" http://localhost:8004/deployment-decision/$PROJECT_ID
 
-# Step 8: Generate SOW (Claude Haiku — takes 10-30s)
-curl -X POST http://localhost:8005/generate-sow/$PROJECT_ID
-
-# Step 9: Review and approve SOW
-curl http://localhost:8005/sow/$PROJECT_ID
-curl -X POST http://localhost:8005/sow/$PROJECT_ID/approve \
-  -H "Content-Type: application/json" \
-  -d '{"approved_by": "Rohitash"}'
-
-# Step 10: Generate and approve HLR
-curl -X POST http://localhost:8005/generate-hlr/$PROJECT_ID
-curl -X POST http://localhost:8005/hlr/$PROJECT_ID/approve \
-  -H "Content-Type: application/json" \
-  -d '{"approved_by": "Rohitash"}'
+# Step 8: Generate, review and approve the SOW, then the HLR
+curl -X POST -H "$AUTH" http://localhost:8005/generate-sow/$PROJECT_ID
+approve http://localhost:8005/sow/$PROJECT_ID http://localhost:8005/sow/$PROJECT_ID/approve
+curl -X POST -H "$AUTH" http://localhost:8005/generate-hlr/$PROJECT_ID
+approve http://localhost:8005/hlr/$PROJECT_ID http://localhost:8005/hlr/$PROJECT_ID/approve
 
 # Step 11: Run Claude Code (after Gate 2 — needs gh CLI + GitHub token)
 python 05-agents/claude-code-runner/run.py $PROJECT_ID

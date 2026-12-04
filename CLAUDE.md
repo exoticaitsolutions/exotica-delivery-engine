@@ -29,8 +29,13 @@ per-project files under `LOCAL_STORAGE_PATH/<project_id>/` (S3 when unset).
 ## Commands
 
 - Unit tests for one service, offline: `cd 05-agents/<service> && pytest -q`.
-  Leave `ANTHROPIC_API_KEY` empty so the services use their mock path.
+  Tests can't reach Anthropic, AWS or n8n: each `tests/conftest.py` blanks the
+  key, sets dummy AWS credentials and a temporary storage folder first.
 - `make local` / `make down` start and stop all services with Docker.
+- Every service endpoint except `/health` needs a bearer token whose hash is
+  in `ADE_API_TOKENS`. Gate approvals send the `content_sha256` from the GET.
+- `05-agents/shared/ade_common.py` is copied into each service: edit it there,
+  then run `python 05-agents/shared/sync.py` (CI checks the copies match).
 - `make test` runs `05-agents/test_e2e.py` against running services. With a
   real API key it calls Claude and costs money; ask before running it.
 
