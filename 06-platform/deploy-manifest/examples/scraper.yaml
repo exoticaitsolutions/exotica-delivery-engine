@@ -1,0 +1,18 @@
+# Scraper / data pipeline: nightly Fargate task writing to PostgreSQL and S3.
+project: acme-prices
+aws_region: ap-south-1
+environments: [dev, prod]
+units:
+  sync:
+    pattern: ecs-scheduled
+    path: scraper
+    command: "python -m scraper.main"
+    schedule: "cron(0 2 * * ? *)"
+    cpu: 1024
+    memory: 2048
+resources:
+  db:
+    type: rds_postgres
+  raw:
+    type: s3_bucket
+    expire_days: 90

@@ -1,0 +1,304 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  ADE bootstrap for one project environment in a client AWS account:
+  Terraform state bucket, GitHub OIDC provider (optional) and two roles that
+  only GitHub Actions in the project repo can assume: plan (read-only) and
+  apply (scoped). Deploy once per project and environment. Replaces
+  07-aws-setup/client-deploy-role.json. See docs/adr/0001-devops-standard.md.
+
+Parameters:
+  Project:
+    Type: String
+    AllowedPattern: "^[a-z][a-z0-9-]{1,30}$"
+    Description: Project name from deploy.yaml, e.g. acme-orders.
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+  GitHubOrg:
+    Type: String
+    Default: exoticaitsolutions
+  GitHubRepo:
+    Type: String
+    Description: Repository name only, e.g. acme-orders.
+  CreateOidcProvider:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+    Description: "false if this account already has the GitHub OIDC provider (second project or environment)."
+
+Conditions:
+  MakeOidcProvider: !Equals [!Ref CreateOidcProvider, "true"]
+  IsDev: !Equals [!Ref Environment, dev]
+
+Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakeOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      ThumbprintList: [6938fd4d98bab03faadb97b34396831e3780aea1]
+
+  StateBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "${Project}-${Environment}-tfstate-${AWS::AccountId}"
+      VersioningConfiguration: { Status: Enabled }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-state-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 90 }
+
+  StateBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref StateBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt StateBucket.Arn
+              - !Sub "${StateBucket.Arn}/*"
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  # Who can plan: main and the GitHub Environment; pull requests only in dev.
+  # A pull request can edit its own workflow, so anything a PR can assume must
+  # be treated as reachable by unreviewed (possibly generated) code. Prod and
+  # staging are therefore never reachable from a PR. GitHub issues no OIDC
+  # token to pull requests from forks.
+  PlanRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${Project}-${Environment}-gha-plan"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+              StringLike:
+                "token.actions.githubusercontent.com:sub": !If
+                  - IsDev
+                  - - !Sub "repo:${GitHubOrg}/${GitHubRepo}:pull_request"
+                    - !Sub "repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main"
+                    - !Sub "repo:${GitHubOrg}/${GitHubRepo}:environment:${Environment}"
+                  - - !Sub "repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main"
+                    - !Sub "repo:${GitHubOrg}/${GitHubRepo}:environment:${Environment}"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/ReadOnlyAccess
+      Policies:
+        - PolicyName: terraform-state
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:ListBucket]
+                Resource: !GetAtt StateBucket.Arn
+              - Effect: Allow
+                Action: [s3:GetObject]
+                Resource: !Sub "${StateBucket.Arn}/*"
+              - Sid: LockFileOnly
+                Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject]
+                Resource: !Sub "${StateBucket.Arn}/*.tflock"
+        # ReadOnlyAccess also reads data, not just configuration. Terraform
+        # plan only needs configuration, so data reads are denied: secrets,
+        # parameters, object contents outside the state bucket, table items,
+        # log lines, queue messages, image layers, instance console output.
+        - PolicyName: deny-data-reads
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: DenySecretValues
+                Effect: Deny
+                Action:
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:BatchGetSecretValue
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                  - ssm:GetParameterHistory
+                Resource: "*"
+              - Sid: DenyObjectReadsOutsideState
+                Effect: Deny
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:GetObjectAttributes]
+                NotResource: !Sub "${StateBucket.Arn}/*"
+              - Sid: DenyDataPlaneReads
+                Effect: Deny
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:BatchGetItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                  - dynamodb:GetRecords
+                  - dynamodb:ExportTableToPointInTime
+                  - logs:GetLogEvents
+                  - logs:FilterLogEvents
+                  - logs:StartQuery
+                  - logs:GetQueryResults
+                  - logs:StartLiveTail
+                  - sqs:ReceiveMessage
+                  - kinesis:GetRecords
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                  - ec2:GetConsoleOutput
+                  - ec2:GetConsoleScreenshot
+                  - ec2:GetPasswordData
+                  - rds:DownloadDBLogFilePortion
+                  - rds:DownloadCompleteDBLogFile
+                  - athena:GetQueryResults
+                  - cloudtrail:LookupEvents
+                Resource: "*"
+
+  # Only jobs that run in the GitHub Environment (with its protection rules) can apply.
+  ApplyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${Project}-${Environment}-gha-apply"
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub "arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "token.actions.githubusercontent.com:aud": sts.amazonaws.com
+                "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubOrg}/${GitHubRepo}:environment:${Environment}"
+      Policies:
+        - PolicyName: terraform-state
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:ListBucket]
+                Resource: !GetAtt StateBucket.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub "${StateBucket.Arn}/*"
+        - PolicyName: platform-services
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Services used by 06-platform modules, limited to this region.
+              - Sid: PlatformServices
+                Effect: Allow
+                Action:
+                  - ec2:*
+                  - ecs:*
+                  - ecr:*
+                  - elasticloadbalancing:*
+                  - application-autoscaling:*
+                  - rds:*
+                  - logs:*
+                  - cloudwatch:*
+                  - sns:*
+                  - acm:Describe*
+                  - acm:List*
+                  - acm:GetCertificate
+                  - kms:DescribeKey
+                  - secretsmanager:CreateSecret
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:TagResource
+                  - secretsmanager:RotateSecret
+                  - secretsmanager:DeleteSecret
+                  - secretsmanager:ListSecrets
+                  - secretsmanager:GetResourcePolicy
+                Resource: "*"
+                Condition:
+                  StringEquals: { "aws:RequestedRegion": !Ref "AWS::Region" }
+              - Sid: Budgets
+                Effect: Allow
+                Action: [budgets:*]
+                Resource: !Sub "arn:aws:budgets::${AWS::AccountId}:budget/${Project}-${Environment}-*"
+              - Sid: ReadIdentity
+                Effect: Allow
+                Action: [sts:GetCallerIdentity, iam:Get*, iam:List*]
+                Resource: "*"
+              # IAM only for roles this project creates, never for users or policies at large.
+              - Sid: ProjectRoles
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:UpdateRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/${Project}-${Environment}-*"
+              - Sid: PassProjectRolesToEcs
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/${Project}-${Environment}-*"
+                Condition:
+                  StringEquals: { "iam:PassedToService": ecs-tasks.amazonaws.com }
+              - Sid: ServiceLinkedRoles
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    "iam:AWSServiceName":
+                      - ecs.amazonaws.com
+                      - elasticloadbalancing.amazonaws.com
+                      - rds.amazonaws.com
+                      - ecs.application-autoscaling.amazonaws.com
+              - Sid: NoPrivilegeEscalation
+                Effect: Deny
+                Action:
+                  - iam:CreateUser
+                  - iam:CreateAccessKey
+                  - iam:CreatePolicy
+                  - iam:CreatePolicyVersion
+                  - iam:PutUserPolicy
+                  - iam:AttachUserPolicy
+                  - organizations:*
+                  - account:*
+                Resource: "*"
+              - Sid: OnlyAwsManagedPoliciesNeeded
+                Effect: Deny
+                Action: iam:AttachRolePolicy
+                Resource: "*"
+                Condition:
+                  ArnNotEquals:
+                    "iam:PolicyARN": arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+Outputs:
+  PlanRoleArn:
+    Value: !GetAtt PlanRole.Arn
+    Description: Set as GitHub Environment variable AWS_PLAN_ROLE_ARN.
+  ApplyRoleArn:
+    Value: !GetAtt ApplyRole.Arn
+    Description: Set as GitHub Environment variable AWS_APPLY_ROLE_ARN.
+  StateBucket:
+    Value: !Ref StateBucket
+    Description: Put in infra/envs/<env>.backend.hcl.

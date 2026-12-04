@@ -1,0 +1,21 @@
+# pip install -r requirements-dev.txt && pre-commit install
+# Same checks as CI, run before each commit.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: ruff format
+        language: system
+        types: [python]
+      - id: no-env-files
+        name: block real .env files
+        entry: real .env files must not be committed (only *.example)
+        language: fail
+        files: '(^|/)\.env($|\.)'
+        exclude: '\.example$'

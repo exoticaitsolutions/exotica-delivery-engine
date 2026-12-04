@@ -1,0 +1,225 @@
+name: Frontend Static — Deploy
+
+# Reusable workflow for Next.js / static frontend projects.
+# Builds the app, uploads to S3, invalidates CloudFront.
+# Call from your project's .github/workflows/deploy.yml:
+#
+#   jobs:
+#     deploy:
+#       uses: exoticaitsolutions/exotica-delivery-engine/.github/workflows/frontend-static.yml@master
+#       with:
+#         app_name: my-frontend
+#         environment: production
+#       secrets: inherit
+
+on:
+  workflow_call:
+    inputs:
+      app_name:
+        description: "Application name (used for S3 bucket, CloudFront distribution tag, etc.)"
+        required: true
+        type: string
+      environment:
+        description: "Deployment environment (production | staging)"
+        required: false
+        type: string
+        default: production
+      aws_region:
+        description: "AWS region"
+        required: false
+        type: string
+        default: ca-central-1
+      s3_bucket:
+        description: "S3 bucket name for static hosting (defaults to {app_name}-static)"
+        required: false
+        type: string
+        default: ""
+      cloudfront_distribution_id:
+        description: "CloudFront distribution ID (for cache invalidation)"
+        required: false
+        type: string
+        default: ""
+      node_version:
+        description: "Node.js version"
+        required: false
+        type: string
+        default: "20"
+      build_command:
+        description: "Build command (defaults to npm run build)"
+        required: false
+        type: string
+        default: "npm run build"
+      build_output_dir:
+        description: "Build output directory to upload to S3"
+        required: false
+        type: string
+        default: "out"
+    secrets:
+      CLIENT_AWS_ACCOUNT_ID:
+        description: "Client AWS account ID (for cross-account role assumption)"
+        required: true
+      CLIENT_NAME:
+        description: "Client name slug (used as ExternalId: exotica-{CLIENT_NAME})"
+        required: true
+      SLACK_WEBHOOK_URL:
+        description: "Slack webhook URL for deploy notifications"
+        required: false
+
+env:
+  S3_BUCKET: ${{ inputs.s3_bucket || format('{0}-static', inputs.app_name) }}
+  CF_DIST_ID: ${{ inputs.cloudfront_distribution_id }}
+
+jobs:
+  # ──────────────────────────────────────────
+  # Job 1: Lint and type-check
+  # ──────────────────────────────────────────
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+  # ──────────────────────────────────────────
+  # Job 2: Build
+  # ──────────────────────────────────────────
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    needs: test
+    outputs:
+      commit_sha: ${{ steps.meta.outputs.sha }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set commit SHA
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
+          echo "sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
+
+      - name: Build
+        env:
+          NEXT_PUBLIC_ENVIRONMENT: ${{ inputs.environment }}
+          NEXT_PUBLIC_COMMIT_SHA: ${{ steps.meta.outputs.sha }}
+        run: ${{ inputs.build_command }}
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build-${{ steps.meta.outputs.sha }}
+          path: ${{ inputs.build_output_dir }}
+          retention-days: 1
+
+  # ──────────────────────────────────────────
+  # Job 3: Deploy to S3 + CloudFront
+  # ──────────────────────────────────────────
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    needs: build
+    environment: ${{ inputs.environment }}
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-build-${{ needs.build.outputs.commit_sha }}
+          path: ${{ inputs.build_output_dir }}
+
+      - name: Assume client AWS role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.CLIENT_AWS_ACCOUNT_ID }}:role/ExoticaDeployRole
+          role-external-id: exotica-${{ secrets.CLIENT_NAME }}
+          aws-region: ${{ inputs.aws_region }}
+          role-session-name: ExoticaDeploy
+
+      - name: Sync to S3
+        run: |
+          aws s3 sync "${{ inputs.build_output_dir }}/" "s3://${S3_BUCKET}/" \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable" \
+            --exclude "*.html" \
+            --exclude "*.json" \
+            --region "${{ inputs.aws_region }}"
+
+          # HTML and JSON files: no cache (always fresh)
+          aws s3 sync "${{ inputs.build_output_dir }}/" "s3://${S3_BUCKET}/" \
+            --delete \
+            --cache-control "public, max-age=0, must-revalidate" \
+            --include "*.html" \
+            --include "*.json" \
+            --region "${{ inputs.aws_region }}"
+
+          echo "S3 sync complete: s3://${S3_BUCKET}/"
+
+      - name: Invalidate CloudFront cache
+        if: env.CF_DIST_ID != ''
+        run: |
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "${CF_DIST_ID}" \
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text)
+          echo "CloudFront invalidation started: ${INVALIDATION_ID}"
+
+  # ──────────────────────────────────────────
+  # Job 4: Slack notification
+  # ──────────────────────────────────────────
+  notify:
+    name: Notify
+    runs-on: ubuntu-latest
+    needs: [build, deploy]
+    if: always() && secrets.SLACK_WEBHOOK_URL != ''
+
+    steps:
+      - name: Send Slack notification
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+          STATUS: ${{ needs.deploy.result == 'success' && 'success' || 'failure' }}
+          APP: ${{ inputs.app_name }}
+          ENV: ${{ inputs.environment }}
+          SHA: ${{ needs.build.outputs.commit_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ "${STATUS}" == "success" ]]; then
+            EMOJI=":white_check_mark:"
+            COLOR="#36a64f"
+            MESSAGE="${EMOJI} *${APP}* (frontend) deployed to *${ENV}* (sha: \`${SHA}\`)"
+          else
+            EMOJI=":x:"
+            COLOR="#ff0000"
+            MESSAGE="${EMOJI} *${APP}* (frontend) deploy to *${ENV}* FAILED"
+          fi
+
+          curl -s -X POST "${SLACK_WEBHOOK}" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"attachments\": [{
+                \"color\": \"${COLOR}\",
+                \"text\": \"${MESSAGE}\n<${RUN_URL}|View workflow run>\"
+              }]
+            }"

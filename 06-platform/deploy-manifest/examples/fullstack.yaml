@@ -1,0 +1,19 @@
+# Full stack: API on Fargate, static Next.js export on S3 + CloudFront, PostgreSQL.
+project: acme-portal
+aws_region: ap-south-1
+environments: [dev, staging, prod]
+units:
+  api:
+    pattern: ecs-service
+    path: backend
+    port: 8000
+    max_count: 2
+    migrate_command: "alembic upgrade head"
+  web:
+    pattern: static-site
+    path: frontend
+    build: "npm ci && npm run build"
+    out: out
+resources:
+  db:
+    type: rds_postgres

@@ -1,0 +1,100 @@
+# ── Environment files ────────────────────────────────────────────────────────
+# Only *.example files are committed (variable names, no values).
+# Note: .env files committed before this rule stay tracked until removed with
+# `git rm --cached <file>` (see docs/PENDING.md).
+.env
+.env.*
+!.env.example
+!.env.*.example
+# Holds a key-shaped value. Rotate the key, blank the value, then delete this line.
+05-agents/architecture-agent/.env.production.example
+
+# ── Claude Code ──────────────────────────────────────────────────────────────
+.claude/settings.local.json
+
+# ── Local ADE run data (client transcripts and PRDs, never commit) ───────────
+05-agents/ade-data/
+ade-data/
+
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+.installed.cfg
+*.egg-link
+MANIFEST
+.venv/
+venv/
+env/
+ENV/
+.env/
+
+# ── Testing ───────────────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+nosetests.xml
+test-results/
+
+# ── Node / Next.js ────────────────────────────────────────────────────────────
+node_modules/
+.next/
+out/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ── Docker ────────────────────────────────────────────────────────────────────
+# docker-compose overrides with local secrets
+docker-compose.override.yml
+
+# ── Terraform ────────────────────────────────────────────────────────────────
+.terraform/
+# .terraform.lock.hcl is committed on purpose: it pins provider versions.
+tfplan
+*.tfplan
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+terraform.tfvars
+*.auto.tfvars
+# Keep: *.tf source files, backend configs without secrets
+
+# ── AWS ───────────────────────────────────────────────────────────────────────
+.aws/credentials
+
+# ── IDE ───────────────────────────────────────────────────────────────────────
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+logs/
+!logs/.gitkeep
+
+# ── Local dev storage ─────────────────────────────────────────────────────────
+/tmp/

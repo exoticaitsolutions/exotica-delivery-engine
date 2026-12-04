@@ -1,0 +1,95 @@
+name: agents-ci
+
+# ADE services (05-agents) and the code templates (02-templates).
+# Tests run offline: each service's tests/conftest.py blanks the Anthropic key,
+# sets dummy AWS credentials and a temporary storage folder before the app loads.
+
+on:
+  pull_request:
+    paths: ["05-agents/**", "02-templates/**", ".github/workflows/agents-ci.yml"]
+  push:
+    branches: [master]
+    paths: ["05-agents/**", "02-templates/**", ".github/workflows/agents-ci.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agents-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shared-module:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Every service has the same copy of shared/ade_common.py
+        run: python 05-agents/shared/sync.py --check
+
+  service-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - meeting-processor
+          - requirements-agent
+          - architecture-agent
+          - devops-brain
+          - documents-agent
+    defaults:
+      run:
+        working-directory: 05-agents/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: 05-agents/${{ matrix.service }}/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q -W error::DeprecationWarning
+
+  fastapi-template:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: 02-templates/python-fastapi
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: 02-templates/python-fastapi/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: The template passes the same checks generated projects run
+        run: |
+          ruff check .
+          ruff format --check .
+          python -m pytest -q --cov -W error::DeprecationWarning
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install "pip-audit>=2.9,<3"
+      - name: Known vulnerabilities in pinned dependencies
+        run: |
+          status=0
+          for file in 05-agents/*/requirements.txt 02-templates/*/requirements*.txt; do
+            echo "::group::$file"
+            pip-audit --progress-spinner off -r "$file" || status=1
+            echo "::endgroup::"
+          done
+          exit $status

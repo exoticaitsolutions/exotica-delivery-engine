@@ -1,0 +1,14 @@
+# ADE platform template. Copied into generated repos as .github/CODEOWNERS.
+# Replace exoticaitsolutions/platform with the real team (it must exist and have
+# write access), then turn on "Require review from Code Owners" in the branch
+# protection rule for main. Without that setting this file only requests reviews.
+#
+# These paths decide what CI and deploys run, which AWS roles are used and what
+# Claude Code may do. Generated code must never change them unreviewed.
+
+/.github/       @exoticaitsolutions/platform
+/.claude/       @exoticaitsolutions/platform
+/infra/         @exoticaitsolutions/platform
+/deploy.yaml    @exoticaitsolutions/platform
+/CLAUDE.md      @exoticaitsolutions/platform
+**/Dockerfile   @exoticaitsolutions/platform
