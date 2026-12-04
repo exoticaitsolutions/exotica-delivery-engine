@@ -1,30 +1,27 @@
 """
 Loguru logging configuration.
-JSON output in production, human-readable in development.
+
+JSON lines when deployed (or LOG_FORMAT=json), so CloudWatch can query fields;
+human-readable locally. Every line carries request_id when logged inside a
+request (see app.main).
 """
 
 import sys
+
 from loguru import logger
+
 from app.core.config import settings
 
+TEXT_FORMAT = (
+    "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | "
+    "<cyan>{name}</cyan>:<cyan>{line}</cyan> | {extra} | <level>{message}</level>"
+)
 
-def configure_logging():
-    """Set up loguru with appropriate format for the environment."""
+
+def configure_logging() -> None:
     logger.remove()
-
-    if settings.ENVIRONMENT == "production":
-        logger.add(
-            sys.stdout,
-            format='{"time":"{time:YYYY-MM-DD HH:mm:ss}","level":"{level}","message":"{message}","module":"{module}"}',
-            level="INFO",
-            serialize=True,
-        )
+    if settings.use_json_logs:
+        logger.add(sys.stdout, level="INFO", serialize=True, backtrace=False, diagnose=False)
     else:
-        logger.add(
-            sys.stdout,
-            format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{line}</cyan> — <level>{message}</level>",
-            level="DEBUG",
-            colorize=True,
-        )
-
-    return logger
+        logger.add(sys.stdout, level="DEBUG", format=TEXT_FORMAT, colorize=True)
+    logger.configure(extra={"service": settings.APP_NAME, "environment": settings.ENVIRONMENT})

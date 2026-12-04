@@ -2,7 +2,8 @@
 Example SQLAlchemy model — replace with your actual models.
 """
 
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, func
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, func
+
 from app.core.database import Base
 
 

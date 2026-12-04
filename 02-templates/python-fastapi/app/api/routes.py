@@ -3,6 +3,7 @@ API router — registers all route modules.
 """
 
 from fastapi import APIRouter
+
 from app.api.endpoints import health
 
 router = APIRouter()

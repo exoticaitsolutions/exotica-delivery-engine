@@ -38,6 +38,8 @@ env:
   UNIT: api
   UNIT_PATH: backend
   MIGRATE_COMMAND: "alembic upgrade head"
+  # /ready checks the database too; the load balancer uses /health (process only).
+  SMOKE_PATH: /ready
 
 concurrency:
   group: deploy-${{ github.event_name == 'push' && 'dev' || inputs.environment }}
@@ -173,10 +175,10 @@ jobs:
       - name: Smoke test
         run: |
           for i in $(seq 1 10); do
-            curl -fsSkL "${{ steps.out.outputs.url }}/health" && exit 0
+            curl -fsSkL "${{ steps.out.outputs.url }}${SMOKE_PATH}" && exit 0
             sleep 10
           done
-          echo "::error::health check failed"; exit 1
+          echo "::error::${SMOKE_PATH} did not return 200"; exit 1
       - name: Summary
         run: |
           echo "Deployed ${GITHUB_SHA} to ${TARGET_ENV}: ${{ steps.out.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"

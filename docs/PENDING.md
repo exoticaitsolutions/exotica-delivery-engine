@@ -46,7 +46,7 @@ Owner "You" means only the repo owner can do it (accounts, keys, decisions).
 
 | # | Item | Ref | Owner | Effort |
 |---|---|---|---|---|
-| 4 | Stop tracking committed `.env` files (`git rm --cached` on the 5 tracked `.env` files); re-save template `.env.example` files as UTF-8; add `aiosqlite` to template dev requirements. Teammates then create `.env` from the example | M7 | Claude | S |
+| 4 | ~~Stop tracking `.env` files, UTF-8 examples, `aiosqlite`~~ Done 2026-12-04: no real `.env` is tracked (history cleanup), 4 example files re-saved as UTF-8, `aiosqlite` in dev requirements | M7 | — | — |
 | 5 | Commit Week 2 code and today's changes on `rohit_dev` (4 local commits not yet pushed) and push; open a PR into `master` | H7 | Claude, after 1–2 | S |
 | 6 | Protect `master`: require PR and passing checks. Enable Dependabot security updates | M6 | You | S |
 | 7 | CI for the ADE repo: per-service `pytest`, gitleaks, `pip-audit` | M6 | Claude | S–M |
@@ -66,7 +66,7 @@ Owner "You" means only the repo owner can do it (accounts, keys, decisions).
 | 15 | Terraform: `network`, `ecs_cluster`, `ecs_service`, `rds_postgres`, `observability` done 2026-12-04 (validate passes). Next: `static_site`, `ecs_scheduled_task`, `s3_bucket`, `sqs_queue`, then `lambda_*` | H2 | Claude | M |
 | 15a | First real deploy of `06-platform/examples/backend-api` to a sandbox AWS account (dev, then prod with approval); fix what breaks | ADR 0001 | You + Claude | S–M |
 | 15b | Generator: `deploy.yaml` → `infra/` + workflows; architecture agent emits `deploy.yaml` instead of `compute.model` | ADR 0001 | Claude | M |
-| 15c | FastAPI template builds `DATABASE_URL` from `DB_HOST/PORT/NAME/USER/PASSWORD`; add ruff, coverage and pre-commit config (backend component) | — | Claude | S |
+| 15c | ~~FastAPI template fits the platform~~ Done 2026-12-04: URL built from `DB_*` (password escaped), reads `APP_ENV`/`LOG_FORMAT`, JSON logs actually configured, request IDs, errors hide details, `/health` (process) vs `/ready` (database, 503), refuses unsafe prod settings, test tools out of the image, ruff + coverage + pre-commit config, missing `script.py.mako` added (also scraper). 26 tests, 98% coverage | — | — | — |
 | 16 | Client data handling: retention and deletion rules, S3 lifecycle and KMS, statement to clients about LLM processing | H6 | You decide, Claude drafts | M |
 | 17 | Prompt evaluation set from 5–10 past projects; run it before switching prompt versions (includes checking architecture prompt v2) | M5 | Claude builds, you approve spend | M |
 | 18 | Upload hardening (streamed size cap, type check) and `AsyncAnthropic` with idempotency | M3, M4 | Claude | S |

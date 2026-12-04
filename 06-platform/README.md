@@ -51,7 +51,8 @@ infra/
   `terraform plan` for dev in the job summary, plan guard as a warning.
 - **Merge to `main`:** plan, apply, build and push the image tagged with the
   commit SHA, run migrations as a one-off ECS task, move the service to the
-  new task definition, wait until stable, smoke-test `/health`.
+  new task definition, wait until stable, smoke-test `/ready` (database
+  reachable). The load balancer checks `/health` (process up only).
 - **Run workflow → staging/prod:** plan, then the GitHub Environment's
   reviewers approve, then apply the saved plan, promote the dev image (no
   rebuild), migrate, deploy, smoke-test.
@@ -116,9 +117,6 @@ Locally (Terraform 1.10.5, AWS provider 6.x) all three pass.
 
 - Not yet run against a real AWS account. Do the first deploy in a sandbox
   account before using it for a client.
-- The FastAPI template reads one `DATABASE_URL`; the platform passes `DB_HOST`,
-  `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`. The template's settings must
-  build the URL from these (backend component work).
 - No generator yet: `deploy.yaml` → `infra/` and workflows is done by hand from
   the example. The architecture agent still emits `compute.model`.
 - checkov runs in soft-fail mode until its first findings are triaged.

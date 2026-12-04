@@ -25,9 +25,20 @@ Health: http://localhost:8000/health
 ## Run Tests
 
 ```bash
-pip install -r requirements-dev.txt aiosqlite
-pytest --cov=app tests/
+pip install -r requirements-dev.txt
+pre-commit install          # ruff and the .env block on every commit
+ruff check . && ruff format --check .
+pytest --cov                # fails under 80% coverage (pyproject.toml)
 ```
+
+## Configuration
+
+`app/core/config.py` reads environment variables (and `.env`, `.env.<APP_ENV>`
+locally). On AWS, 06-platform sets `APP_ENV`, `LOG_FORMAT`, `DB_HOST`,
+`DB_PORT`, `DB_NAME`, and `DB_USER`/`DB_PASSWORD` from Secrets Manager; the
+database URL is built from those. Locally you can set `DATABASE_URL` instead.
+In `prod` the app refuses to start with `DEBUG=true`, a placeholder
+`SECRET_KEY` or `CORS_ORIGINS=["*"]`.
 
 ## Add a Migration
 
