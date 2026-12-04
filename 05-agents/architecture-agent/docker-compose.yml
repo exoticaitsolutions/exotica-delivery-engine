@@ -1,0 +1,23 @@
+version: "3.9"
+
+# Local development only.
+# For production: services run on ECS. Env vars come from ECS task definition + Secrets Manager.
+#
+# Env file loading order (last one wins):
+#   .env                    -- service base defaults (committed, no secrets)
+#   ../../.env.local        -- ROOT shared secrets (ONE file to fill: ANTHROPIC_API_KEY etc.)
+#   .env.local              -- service-specific overrides (webhook URLs, etc.)
+
+services:
+  architecture-agent:
+    build: .
+    ports:
+      - "8003:8003"
+    env_file:
+      - .env
+      - ../../${ENV_OVERLAY:-.env.local}
+      - ${ENV_OVERLAY:-.env.local}
+    volumes:
+      - .:/app
+      - ../ade-data:/tmp/ade-data
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8003 --reload
