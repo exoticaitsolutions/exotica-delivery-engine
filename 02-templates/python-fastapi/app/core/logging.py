@@ -23,5 +23,5 @@ def configure_logging() -> None:
     if settings.use_json_logs:
         logger.add(sys.stdout, level="INFO", serialize=True, backtrace=False, diagnose=False)
     else:
-        logger.add(sys.stdout, level="DEBUG", format=TEXT_FORMAT, colorize=True)
+        logger.add(sys.stdout, level="DEBUG", format=TEXT_FORMAT, colorize=True, diagnose=False)
     logger.configure(extra={"service": settings.APP_NAME, "environment": settings.ENVIRONMENT})

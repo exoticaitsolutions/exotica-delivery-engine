@@ -7,6 +7,7 @@ Logs all Claude API calls with token counts and cost.
 import time
 import json
 from loguru import logger
+from app.core.ade_common import LLMOutputError, check_complete, ensure_mock_allowed, llm_cost_usd
 from app.core.config import settings
 
 
@@ -63,7 +64,7 @@ def clean_transcript(raw_text: str, project_id: str) -> tuple[str, dict]:
         Tuple of (clean_transcript_markdown, llm_call_log_dict)
     """
     if not settings.ANTHROPIC_API_KEY:
-        logger.warning("ANTHROPIC_API_KEY not set — returning raw text without cleaning")
+        ensure_mock_allowed("transcript cleaning")
         return raw_text, {}
 
     import anthropic
@@ -86,12 +87,12 @@ def clean_transcript(raw_text: str, project_id: str) -> tuple[str, dict]:
         )
 
         latency_ms = round(time.time() * 1000 - start_ms, 1)
+        check_complete(response, f"[{project_id}] transcript cleaning")
         clean_text = response.content[0].text
 
-        # Cost calculation (Haiku pricing: $0.25/1M input, $1.25/1M output)
         input_tokens = response.usage.input_tokens
         output_tokens = response.usage.output_tokens
-        cost_usd = round((input_tokens * 0.00000025) + (output_tokens * 0.00000125), 6)
+        cost_usd = llm_cost_usd(settings.CLAUDE_CLEANING_MODEL, input_tokens, output_tokens)
 
         llm_log = {
             "service": "meeting-processor",
@@ -105,13 +106,15 @@ def clean_transcript(raw_text: str, project_id: str) -> tuple[str, dict]:
         }
 
         logger.info(
-            f"[{project_id}] Claude cleaning done: {input_tokens}→{output_tokens} tokens, "
-            f"${cost_usd:.4f}, {latency_ms}ms"
+            "[{}] Claude cleaning done: {}->{} tokens, ${}, {}ms",
+            project_id, input_tokens, output_tokens, cost_usd, latency_ms,
         )
 
         return clean_text, llm_log
 
+    except LLMOutputError:
+        raise
     except Exception as e:
-        logger.exception("[{}] Claude API error: {}", project_id, e)
-        # Fallback: return raw text
-        return raw_text, {"error": str(e), "fallback": True}
+        # No silent fallback to uncleaned text: the caller retries or a person decides.
+        logger.exception("[{}] Claude API error during transcript cleaning", project_id)
+        raise LLMOutputError(f"transcript cleaning failed: {type(e).__name__}") from e

@@ -12,7 +12,7 @@ services:
   requirements-agent:
     build: .
     ports:
-      - "8002:8002"
+      - "127.0.0.1:8002:8002"  # localhost only: the services hold client data
     env_file:
       - .env
       - ../../${ENV_OVERLAY:-.env.local}

@@ -64,34 +64,7 @@ async def test_get_requirements_not_found(client: AsyncClient):
     assert response.status_code == 404
 
 
-@pytest.mark.asyncio
-async def test_approve_gate1(client: AsyncClient, seeded_project):
-    """POST /requirements/{id}/approve saves approved file and returns confirmation."""
-    project_id, tmp_path = seeded_project
-
-    # Pre-seed requirements.json
-    req_path = tmp_path / project_id / "requirements.json"
-    req_path.write_text(json.dumps(MOCK_PRD))
-
-    with patch("app.core.config.settings.LOCAL_STORAGE_PATH", str(tmp_path)):
-        with patch("app.core.storage.settings.LOCAL_STORAGE_PATH", str(tmp_path)):
-            with patch("app.services.requirements_service.settings.LOCAL_STORAGE_PATH", str(tmp_path)):
-                with patch("app.services.requirements_service.settings.GATE1_WEBHOOK_URL", None):
-                    response = await client.post(
-                        f"/requirements/{project_id}/approve",
-                        json={"approved_by": "Rohitash", "notes": "Looks good"}
-                    )
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["approved"] is True
-    assert data["approved_by"] == "Rohitash"
-    assert "approved_at" in data
-    assert data["webhook_fired"] is False
-
-    # Verify file was written
-    approved_file = tmp_path / project_id / "requirements-approved.json"
-    assert approved_file.exists()
+# Gate 1 approval rules: tests/test_gate1.py
 
 
 @pytest.mark.asyncio

@@ -6,6 +6,7 @@ import json
 import time
 import datetime
 from loguru import logger
+from app.core.ade_common import check_complete, ensure_mock_allowed, llm_cost_usd
 from app.core.config import settings
 from app.services.prompt_loader import load_sow_prompt, load_hlr_prompt
 
@@ -28,7 +29,7 @@ def generate_document_content(
         llm_log_dict is empty if API key not set (mock mode).
     """
     if not settings.ANTHROPIC_API_KEY:
-        logger.warning("[{}] ANTHROPIC_API_KEY not set — returning mock {} content", project_id, doc_type)
+        ensure_mock_allowed(f"[{project_id}] {doc_type} generation")
         return _mock_content(project_id, doc_type), {}
 
     prompt_template = load_sow_prompt() if doc_type == "sow" else load_hlr_prompt()
@@ -54,14 +55,14 @@ def generate_document_content(
     )
 
     latency_ms = round(time.time() * 1000 - start_ms, 1)
+    check_complete(response, f"[{project_id}] {doc_type} generation")
     raw_output = response.content[0].text.strip()
 
     content_dict = _parse_json(raw_output, project_id, doc_type)
 
     input_tokens = response.usage.input_tokens
     output_tokens = response.usage.output_tokens
-    # Haiku pricing: $0.25/1M input, $1.25/1M output
-    cost_usd = round((input_tokens * 0.00000025) + (output_tokens * 0.00000125), 6)
+    cost_usd = llm_cost_usd(settings.CLAUDE_DOCUMENTS_MODEL, input_tokens, output_tokens)
 
     llm_log = {
         "service": "documents-agent",
@@ -75,7 +76,7 @@ def generate_document_content(
     }
 
     logger.info(
-        "[{}] Claude done: {}+{} tokens, ${:.4f}, {}ms",
+        "[{}] Claude done: {}+{} tokens, ${}, {}ms",
         project_id, input_tokens, output_tokens, cost_usd, latency_ms,
     )
 

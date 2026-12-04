@@ -12,7 +12,7 @@ services:
   documents-agent:
     build: .
     ports:
-      - "8005:8005"
+      - "127.0.0.1:8005:8005"  # localhost only: the services hold client data
     env_file:
       - .env
       - ../../${ENV_OVERLAY:-.env.local}

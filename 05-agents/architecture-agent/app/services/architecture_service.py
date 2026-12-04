@@ -7,9 +7,19 @@ import time
 import datetime
 from loguru import logger
 
+from app.core.ade_common import (
+    LLMOutputError,
+    check_complete,
+    json_sha256,
+    llm_cost_usd,
+    load_approved_prd,
+    require_matching_hash,
+    sha256_hex,
+)
 from app.core.config import settings
 from app.core.storage import read_file, write_file
 from app.schemas.architecture import (
+    ApproveRequest,
     GenerateArchitectureResponse,
     ArchitectureResponse,
     ApproveResponse,
@@ -49,10 +59,8 @@ async def generate_and_save(project_id: str) -> GenerateArchitectureResponse:
         FileNotFoundError: If requirements-approved.json not found.
         ParseError: If Claude response cannot be parsed.
     """
-    # 1. Load approved PRD
-    approved_bytes = read_file(f"{project_id}/requirements-approved.json")
-    approved_data = json.loads(approved_bytes)
-    prd = approved_data.get("requirements_snapshot", approved_data)
+    # 1. Load the PRD exactly as approved at Gate 1
+    prd, _ = load_approved_prd(read_file, project_id)
 
     template_type = _template_type(prd)
     logger.info("[{}] Generating architecture. template={}", project_id, template_type)
@@ -67,7 +75,9 @@ async def generate_and_save(project_id: str) -> GenerateArchitectureResponse:
         .replace("{{ISO_TIMESTAMP}}", datetime.datetime.utcnow().isoformat() + "Z")
     )
 
-    # 3. Call Claude Sonnet
+    # 3. Call Claude Sonnet (no mock: a fake architecture must never reach Gate 2)
+    if not settings.ANTHROPIC_API_KEY:
+        raise LLMOutputError("architecture generation: ANTHROPIC_API_KEY is not set")
     import anthropic
     client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
 
@@ -92,18 +102,13 @@ async def generate_and_save(project_id: str) -> GenerateArchitectureResponse:
 
     input_tokens = response.usage.input_tokens
     output_tokens = response.usage.output_tokens
-    # Sonnet pricing: $3/1M input, $15/1M output
-    cost_usd = round((input_tokens * 0.000003) + (output_tokens * 0.000015), 6)
+    cost_usd = llm_cost_usd(settings.CLAUDE_ARCHITECTURE_MODEL, input_tokens, output_tokens)
 
     logger.info(
-        "[{}] Claude Sonnet done: {}+{} tokens, ${:.4f}, {}ms, stop_reason={}",
+        "[{}] Claude Sonnet done: {}+{} tokens, ${}, {}ms, stop_reason={}",
         project_id, input_tokens, output_tokens, cost_usd, latency_ms, stop_reason,
     )
-    if stop_reason == "max_tokens":
-        logger.error(
-            "[{}] Response TRUNCATED at {} tokens — increase CLAUDE_MAX_TOKENS (currently {})",
-            project_id, output_tokens, settings.CLAUDE_MAX_TOKENS,
-        )
+    check_complete(response, f"[{project_id}] architecture generation")
 
     # 4. Parse response
     claude_md, infra_spec = parse_architecture_response(raw_text, project_id)
@@ -150,66 +155,79 @@ async def generate_and_save(project_id: str) -> GenerateArchitectureResponse:
     )
 
 
-async def get_architecture(project_id: str) -> ArchitectureResponse:
-    """Load and return stored architecture artifacts for a project."""
-    infra_bytes = read_file(f"{project_id}/architecture/infra-spec.json")
-    infra_spec = json.loads(infra_bytes)
+ARTIFACTS = ("CLAUDE.md", "infra-spec.json", "blueprint.md")
+GATE2_KEY = "{}/architecture/architecture-approved.json"
 
-    # Resolve claude_md URI
+
+def _artifact_hashes(project_id: str) -> dict[str, str]:
+    return {
+        name: sha256_hex(read_file(f"{project_id}/architecture/{name}")) for name in ARTIFACTS
+    }
+
+
+def _load_gate2(project_id: str) -> dict | None:
+    try:
+        return json.loads(read_file(GATE2_KEY.format(project_id)))
+    except FileNotFoundError:
+        return None
+
+
+async def get_architecture(project_id: str) -> ArchitectureResponse:
+    """Artifacts, their hash (send it back when approving) and whether the approval is current."""
+    infra_spec = json.loads(read_file(f"{project_id}/architecture/infra-spec.json"))
     if settings.LOCAL_STORAGE_PATH:
         claude_md_uri = f"{settings.LOCAL_STORAGE_PATH}/{project_id}/architecture/CLAUDE.md"
     else:
         claude_md_uri = f"s3://{settings.S3_BUCKET}/{project_id}/architecture/CLAUDE.md"
 
-    # Check approval status
-    approved = False
-    approved_by = None
-    approved_at = None
-    try:
-        approved_bytes = read_file(f"{project_id}/architecture/architecture-approved.json")
-        approved_data = json.loads(approved_bytes)
-        approved = True
-        approved_by = approved_data.get("approved_by")
-        approved_at = approved_data.get("approved_at")
-    except FileNotFoundError:
-        pass
-
+    artifact_sha256 = _artifact_hashes(project_id)
+    content_sha256 = json_sha256(artifact_sha256)
+    approval = _load_gate2(project_id)
+    is_current = bool(approval) and approval.get("content_sha256") == content_sha256
     return ArchitectureResponse(
         project_id=project_id,
         infra_spec=infra_spec,
         claude_md_storage_uri=claude_md_uri,
-        approved=approved,
-        approved_by=approved_by,
-        approved_at=approved_at,
+        content_sha256=content_sha256,
+        artifact_sha256=artifact_sha256,
+        approved=is_current,
+        approval_stale=bool(approval) and not is_current,
+        approved_by=approval.get("approved_by") if is_current else None,
+        approved_at=approval.get("approved_at") if is_current else None,
     )
 
 
 async def approve_architecture(
     project_id: str,
     approved_by: str,
+    request: ApproveRequest,
     background_tasks,
 ) -> ApproveResponse:
     """
-    Gate 2: Mark architecture as approved.
-    Saves architecture-approved.json and optionally fires N8N webhook.
+    Gate 2. Approves exactly the CLAUDE.md, infra-spec.json and blueprint.md the
+    reviewer saw (by hash), built from the PRD that is still approved at Gate 1.
+    The runner checks CLAUDE.md against artifact_sha256 before building.
     """
-    # Verify infra-spec exists
-    infra_bytes = read_file(f"{project_id}/architecture/infra-spec.json")
-    infra_spec = json.loads(infra_bytes)
+    artifact_sha256 = _artifact_hashes(project_id)
+    content_sha256 = json_sha256(artifact_sha256)
+    require_matching_hash(request.content_sha256, content_sha256, "architecture")
+    _, requirements_sha256 = load_approved_prd(read_file, project_id)
+    infra_spec = json.loads(read_file(f"{project_id}/architecture/infra-spec.json"))
 
-    approved_at = datetime.datetime.utcnow().isoformat() + "Z"
-
+    approved_at = datetime.datetime.now(datetime.UTC).isoformat().replace("+00:00", "Z")
     approval_record = {
+        "gate": "2",
         "project_id": project_id,
         "approved_by": approved_by,
         "approved_at": approved_at,
+        "content_sha256": content_sha256,
+        "artifact_sha256": artifact_sha256,
+        "requirements_sha256": requirements_sha256,
+        "notes": request.notes,
         "infra_spec_snapshot": infra_spec,
     }
-    write_file(
-        f"{project_id}/architecture/architecture-approved.json",
-        json.dumps(approval_record, indent=2),
-    )
-    logger.info("[{}] Gate 2 APPROVED by {} at {}", project_id, approved_by, approved_at)
+    write_file(GATE2_KEY.format(project_id), json.dumps(approval_record, indent=2))
+    logger.info("[{}] Gate 2 APPROVED by {} (sha256 {})", project_id, approved_by, content_sha256)
 
     webhook_fired = False
     if settings.GATE2_WEBHOOK_URL:
@@ -221,6 +239,7 @@ async def approve_architecture(
         approved=True,
         approved_by=approved_by,
         approved_at=approved_at,
+        content_sha256=content_sha256,
         webhook_fired=webhook_fired,
     )
 

@@ -63,6 +63,24 @@ if [[ ! -f "${APPROVAL_FILE}" ]]; then
     echo "Approve Gate 2 before running the scaffold." >&2
     exit 1
 fi
+# The brief must be byte-for-byte what was approved at Gate 2 (see
+# architecture-agent: artifact_sha256 in the approval record).
+APPROVED_BRIEF="${PROJECT_DIR}/architecture/CLAUDE.md"
+if ! python3 - "${APPROVAL_FILE}" "${APPROVED_BRIEF}" <<'PY'
+import hashlib, json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+expected = (record.get("artifact_sha256") or {}).get("CLAUDE.md")
+if not expected:
+    sys.exit("Gate 2 approval has no CLAUDE.md hash (approved before hash binding). Approve again.")
+actual = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
+if actual != expected:
+    sys.exit("CLAUDE.md changed after Gate 2 approval. Review and approve the current version.")
+print(f"CLAUDE.md matches the Gate 2 approval by {record.get('approved_by')} ({expected[:12]}...)")
+PY
+then
+    echo "Error: refusing to build from an unapproved brief." >&2
+    exit 1
+fi
 if [[ ! -f "${STACK_DIR}/settings.json" ]]; then
     echo "Error: no Claude Code kit for stack '${STACK}' at ${STACK_DIR}" >&2
     exit 1
@@ -86,9 +104,9 @@ cd "${WORK_DIR}"
 git checkout -b "${BRANCH}"
 
 # Step 4: Install the brief and the Claude Code kit
-if [[ ! -f CLAUDE.md ]]; then
-    cp "${PROJECT_DIR}/architecture/CLAUDE.md" CLAUDE.md
-fi
+# Always the approved brief, even if the repo already has a CLAUDE.md (a
+# changed brief then shows in the PR diff, which CODEOWNERS covers).
+cp "${APPROVED_BRIEF}" CLAUDE.md
 mkdir -p .claude
 cp -R "${KIT_DIR}/base/.claude/." .claude/
 if [[ -d "${STACK_DIR}/.claude" ]]; then

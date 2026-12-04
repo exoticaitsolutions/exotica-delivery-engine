@@ -7,8 +7,10 @@ POST /architecture/{project_id}/approve   -- Gate 2: approve architecture
 """
 
 import json
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from loguru import logger
+
+from app.core.ade_common import require_user
 
 from app.schemas.architecture import (
     GenerateArchitectureResponse,
@@ -61,13 +63,18 @@ async def get_architecture_endpoint(project_id: str):
 
 
 @router.post("/architecture/{project_id}/approve", response_model=ApproveResponse)
-async def approve_gate2(project_id: str, body: ApproveRequest, background_tasks: BackgroundTasks):
+async def approve_gate2(
+    project_id: str,
+    body: ApproveRequest,
+    background_tasks: BackgroundTasks,
+    user: str = Depends(require_user),
+):
     """
-    Gate 2: Approve the architecture. Saves architecture-approved.json.
-    Optionally fires GATE2_WEBHOOK_URL if configured.
+    Gate 2: approve the artifacts whose hash is in the body (from GET). 409 if
+    they changed since, or if the PRD is no longer approved. Approver = token owner.
     """
     try:
-        result = await approve_architecture(project_id, body.approved_by, background_tasks)
+        result = await approve_architecture(project_id, user, body, background_tasks)
         return result
     except FileNotFoundError:
         raise HTTPException(

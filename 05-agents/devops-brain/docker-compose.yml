@@ -12,7 +12,7 @@ services:
   devops-brain:
     build: .
     ports:
-      - "8004:8004"
+      - "127.0.0.1:8004:8004"  # localhost only: the services hold client data
     env_file:
       - .env
       - ../../${ENV_OVERLAY:-.env.local}

@@ -2,8 +2,10 @@
 Documents endpoints — SOW and HLR generation, retrieval, and approval.
 """
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from loguru import logger
+
+from app.core.ade_common import require_user
 
 from app.schemas.documents import (
     GenerateDocumentResponse,
@@ -35,6 +37,8 @@ async def generate_sow(project_id: str):
             status_code=404,
             detail=f"requirements-approved.json not found for {project_id}. Run Gate 1 approval first.",
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception("[{}] SOW generation failed: {}", project_id, e)
         raise HTTPException(status_code=500, detail=f"SOW generation failed: {e}")
@@ -50,10 +54,15 @@ async def get_sow(project_id: str):
 
 
 @router.post("/sow/{project_id}/approve", response_model=ApproveResponse)
-async def approve_sow(project_id: str, body: ApproveRequest, background_tasks: BackgroundTasks):
-    """Approve the SOW. Saves sow-approved.json and fires optional webhook."""
+async def approve_sow(
+    project_id: str,
+    body: ApproveRequest,
+    background_tasks: BackgroundTasks,
+    user: str = Depends(require_user),
+):
+    """Approve the SOW version whose hash is in the body. Approver = token owner."""
     try:
-        return await approve_document(project_id, "sow", body.approved_by, background_tasks)
+        return await approve_document(project_id, "sow", user, body, background_tasks)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"SOW not found for {project_id}. Generate it first.")
 
@@ -73,6 +82,8 @@ async def generate_hlr(project_id: str):
             status_code=404,
             detail=f"requirements-approved.json not found for {project_id}. Run Gate 1 approval first.",
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception("[{}] HLR generation failed: {}", project_id, e)
         raise HTTPException(status_code=500, detail=f"HLR generation failed: {e}")
@@ -88,9 +99,14 @@ async def get_hlr(project_id: str):
 
 
 @router.post("/hlr/{project_id}/approve", response_model=ApproveResponse)
-async def approve_hlr(project_id: str, body: ApproveRequest, background_tasks: BackgroundTasks):
-    """Approve the HLR. Saves hlr-approved.json and fires optional webhook."""
+async def approve_hlr(
+    project_id: str,
+    body: ApproveRequest,
+    background_tasks: BackgroundTasks,
+    user: str = Depends(require_user),
+):
+    """Approve the HLR version whose hash is in the body. Approver = token owner."""
     try:
-        return await approve_document(project_id, "hlr", body.approved_by, background_tasks)
+        return await approve_document(project_id, "hlr", user, body, background_tasks)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"HLR not found for {project_id}. Generate it first.")

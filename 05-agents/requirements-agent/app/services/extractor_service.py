@@ -8,6 +8,7 @@ import json
 import time
 import datetime
 from loguru import logger
+from app.core.ade_common import check_complete, ensure_mock_allowed, llm_cost_usd
 from app.core.config import settings
 from app.services.prompt_loader import load_prompt
 
@@ -29,7 +30,7 @@ def extract_requirements_from_transcript(
         Tuple of (prd_dict, llm_log_dict)
     """
     if not settings.ANTHROPIC_API_KEY:
-        logger.warning("ANTHROPIC_API_KEY not set — returning mock PRD")
+        ensure_mock_allowed("requirements extraction")
         return _mock_prd(project_id, input_type), {}
 
     import anthropic
@@ -68,6 +69,7 @@ Output ONLY the JSON object. Start with {{ and end with }}. No other text."""
         )
 
         latency_ms = round(time.time() * 1000 - start_ms, 1)
+        check_complete(response, f"[{project_id}] requirements extraction")
         raw_output = response.content[0].text.strip()
 
         # Parse JSON — find the JSON object in the output
@@ -75,8 +77,7 @@ Output ONLY the JSON object. Start with {{ and end with }}. No other text."""
 
         input_tokens = response.usage.input_tokens
         output_tokens = response.usage.output_tokens
-        # Haiku pricing: $0.25/1M input, $1.25/1M output
-        cost_usd = round((input_tokens * 0.00000025) + (output_tokens * 0.00000125), 6)
+        cost_usd = llm_cost_usd(settings.CLAUDE_EXTRACTION_MODEL, input_tokens, output_tokens)
 
         llm_log = {
             "service": "requirements-agent",
@@ -90,8 +91,8 @@ Output ONLY the JSON object. Start with {{ and end with }}. No other text."""
         }
 
         logger.info(
-            f"[{project_id}] Extraction done: {input_tokens}→{output_tokens} tokens, "
-            f"${cost_usd:.4f}, {latency_ms}ms"
+            "[{}] Extraction done: {}->{} tokens, ${}, {}ms",
+            project_id, input_tokens, output_tokens, cost_usd, latency_ms,
         )
 
         return prd_dict, llm_log

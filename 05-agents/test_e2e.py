@@ -26,6 +26,7 @@ Requirements:
 import argparse
 import httpx
 import json
+import os
 import sys
 import time
 
@@ -34,6 +35,17 @@ REQUIREMENTS_AGENT_URL = "http://localhost:8002"
 ARCHITECTURE_AGENT_URL = "http://localhost:8003"
 DEVOPS_BRAIN_URL = "http://localhost:8004"
 DOCUMENTS_AGENT_URL = "http://localhost:8005"
+
+# Your personal ADE token (its hash is in ADE_API_TOKENS); approvals are recorded in your name.
+ADE_API_TOKEN = os.environ.get("ADE_API_TOKEN", "")
+AUTH = {"Authorization": f"Bearer {ADE_API_TOKEN}"}
+
+
+def approve_current(client: httpx.Client, get_url: str, approve_url: str, notes: str) -> httpx.Response:
+    """Approve exactly the version just fetched (the services refuse any other)."""
+    current = client.get(get_url)
+    current.raise_for_status()
+    return client.post(approve_url, json={"content_sha256": current.json()["content_sha256"], "notes": notes})
 
 # Sample MOM text — represents a real discovery call
 SAMPLE_MOM = """
@@ -131,7 +143,7 @@ def run_week1(client_timeout: int = 120) -> str:
     print("STEP 1: Processing MOM document...")
     t1 = time.time()
 
-    with httpx.Client(timeout=client_timeout) as client:
+    with httpx.Client(timeout=client_timeout, headers=AUTH) as client:
         response = client.post(
             f"{MEETING_PROCESSOR_URL}/process-meeting",
             data={"transcript_text": SAMPLE_MOM},
@@ -158,7 +170,7 @@ def run_week1(client_timeout: int = 120) -> str:
     print("STEP 2: Extracting requirements (Claude Haiku)...")
     t2 = time.time()
 
-    with httpx.Client(timeout=client_timeout) as client:
+    with httpx.Client(timeout=client_timeout, headers=AUTH) as client:
         response = client.post(f"{REQUIREMENTS_AGENT_URL}/extract-requirements/{project_id}")
 
     if response.status_code != 200:
@@ -193,7 +205,7 @@ def run_week1(client_timeout: int = 120) -> str:
 
     # Step 3: Retrieve PRD
     print("STEP 3: Retrieving PRD (GET /requirements)...")
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30, headers=AUTH) as client:
         response = client.get(f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}")
     assert response.status_code == 200
     data = response.json()
@@ -205,10 +217,21 @@ def run_week1(client_timeout: int = 120) -> str:
     print("STEP 4: Gate 1 -- Approving PRD...")
     t4 = time.time()
 
-    with httpx.Client(timeout=30) as client:
-        response = client.post(
+    with httpx.Client(timeout=30, headers=AUTH) as client:
+        # Gate 1 refuses unresolved open questions. This test accepts each stated
+        # assumption; a real reviewer answers them or accepts them one by one.
+        prd = client.get(f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}").json()
+        for question_id in prd["unresolved_open_questions"]:
+            client.post(
+                f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}/open-questions/{question_id}",
+                json={"accept_assumption": True},
+            ).raise_for_status()
+            print(f"  .. accepted assumption for {question_id} (E2E only)")
+        response = approve_current(
+            client,
+            f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}",
             f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}/approve",
-            json={"approved_by": "Rohitash", "notes": "E2E test approval -- requirements look good."},
+            "E2E test approval -- requirements look good.",
         )
 
     if response.status_code != 200:
@@ -225,11 +248,11 @@ def run_week1(client_timeout: int = 120) -> str:
     print()
 
     # Verify Gate 1 state
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30, headers=AUTH) as client:
         response = client.get(f"{REQUIREMENTS_AGENT_URL}/requirements/{project_id}")
     data = response.json()
     assert data["approved"] is True, "Requirements should be approved"
-    assert data["approved_by"] == "Rohitash"
+    assert data["approved_by"], "approver should be the token owner"
     print(f"  OK requirements.approved = True")
     print(f"  OK requirements-approved.json confirmed in storage")
     print()
@@ -267,7 +290,7 @@ def run_week2(project_id: str, client_timeout: int = 180) -> None:
     print(f"  Note: This calls Claude Sonnet and may take 30-90s...")
     t5 = time.time()
 
-    with httpx.Client(timeout=client_timeout) as client:
+    with httpx.Client(timeout=client_timeout, headers=AUTH) as client:
         response = client.post(f"{ARCHITECTURE_AGENT_URL}/generate-architecture/{project_id}")
 
     if response.status_code != 200:
@@ -305,7 +328,7 @@ def run_week2(project_id: str, client_timeout: int = 180) -> None:
 
     # Step 6: Retrieve Architecture
     print("STEP 6: Retrieving architecture (GET /architecture)...")
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30, headers=AUTH) as client:
         response = client.get(f"{ARCHITECTURE_AGENT_URL}/architecture/{project_id}")
 
     if response.status_code != 200:
@@ -324,10 +347,12 @@ def run_week2(project_id: str, client_timeout: int = 180) -> None:
     print("STEP 7: Gate 2 -- Approving architecture...")
     t7 = time.time()
 
-    with httpx.Client(timeout=30) as client:
-        response = client.post(
+    with httpx.Client(timeout=30, headers=AUTH) as client:
+        response = approve_current(
+            client,
+            f"{ARCHITECTURE_AGENT_URL}/architecture/{project_id}",
             f"{ARCHITECTURE_AGENT_URL}/architecture/{project_id}/approve",
-            json={"approved_by": "Rohitash", "notes": "E2E test approval -- architecture looks solid."},
+            "E2E test approval -- architecture looks solid.",
         )
 
     if response.status_code != 200:
@@ -344,11 +369,11 @@ def run_week2(project_id: str, client_timeout: int = 180) -> None:
     print()
 
     # Verify Gate 2 state
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30, headers=AUTH) as client:
         response = client.get(f"{ARCHITECTURE_AGENT_URL}/architecture/{project_id}")
     data = response.json()
     assert data["approved"] is True, "Architecture should be approved"
-    assert data["approved_by"] == "Rohitash"
+    assert data["approved_by"], "approver should be the token owner"
     print(f"  OK architecture.approved = True")
     print(f"  OK architecture-approved.json confirmed in storage")
     print()
@@ -357,7 +382,7 @@ def run_week2(project_id: str, client_timeout: int = 180) -> None:
     print("STEP 8: Getting deployment decision (devops-brain)...")
     t8 = time.time()
 
-    with httpx.Client(timeout=client_timeout) as client:
+    with httpx.Client(timeout=client_timeout, headers=AUTH) as client:
         response = client.post(f"{DEVOPS_BRAIN_URL}/deployment-decision/{project_id}")
 
     if response.status_code != 200:
@@ -384,7 +409,7 @@ def run_week2(project_id: str, client_timeout: int = 180) -> None:
     assert decision["github_workflow"], "github_workflow must be set"
 
     # Verify GET also works
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30, headers=AUTH) as client:
         response = client.get(f"{DEVOPS_BRAIN_URL}/deployment-decision/{project_id}")
     assert response.status_code == 200
     cached = response.json()
@@ -417,7 +442,7 @@ def run_documents(project_id: str, client_timeout: int = 120) -> None:
     print(f"  Note: Calls Claude Haiku, may take 10-30s...")
     t9 = time.time()
 
-    with httpx.Client(timeout=client_timeout) as client:
+    with httpx.Client(timeout=client_timeout, headers=AUTH) as client:
         response = client.post(f"{DOCUMENTS_AGENT_URL}/generate-sow/{project_id}")
 
     if response.status_code != 200:
@@ -441,10 +466,12 @@ def run_documents(project_id: str, client_timeout: int = 120) -> None:
 
     # Step 10: Approve SOW
     print("STEP 10: Approving SOW...")
-    with httpx.Client(timeout=30) as client:
-        response = client.post(
+    with httpx.Client(timeout=30, headers=AUTH) as client:
+        response = approve_current(
+            client,
+            f"{DOCUMENTS_AGENT_URL}/sow/{project_id}",
             f"{DOCUMENTS_AGENT_URL}/sow/{project_id}/approve",
-            json={"approved_by": "Rohitash", "notes": "E2E test SOW approval."},
+            "E2E test SOW approval.",
         )
 
     if response.status_code != 200:
@@ -458,7 +485,7 @@ def run_documents(project_id: str, client_timeout: int = 120) -> None:
     print()
 
     # Verify SOW approval state
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30, headers=AUTH) as client:
         response = client.get(f"{DOCUMENTS_AGENT_URL}/sow/{project_id}")
     data = response.json()
     assert data["approved"] is True, "SOW should be approved"
@@ -469,7 +496,7 @@ def run_documents(project_id: str, client_timeout: int = 120) -> None:
     print("STEP 11: Generating HLR (Claude Haiku)...")
     t11 = time.time()
 
-    with httpx.Client(timeout=client_timeout) as client:
+    with httpx.Client(timeout=client_timeout, headers=AUTH) as client:
         response = client.post(f"{DOCUMENTS_AGENT_URL}/generate-hlr/{project_id}")
 
     if response.status_code != 200:
@@ -491,10 +518,12 @@ def run_documents(project_id: str, client_timeout: int = 120) -> None:
 
     # Step 12: Approve HLR
     print("STEP 12: Approving HLR...")
-    with httpx.Client(timeout=30) as client:
-        response = client.post(
+    with httpx.Client(timeout=30, headers=AUTH) as client:
+        response = approve_current(
+            client,
+            f"{DOCUMENTS_AGENT_URL}/hlr/{project_id}",
             f"{DOCUMENTS_AGENT_URL}/hlr/{project_id}/approve",
-            json={"approved_by": "Rohitash", "notes": "E2E test HLR approval."},
+            "E2E test HLR approval.",
         )
 
     if response.status_code != 200:
@@ -507,7 +536,7 @@ def run_documents(project_id: str, client_timeout: int = 120) -> None:
     print()
 
     # Verify HLR approval state
-    with httpx.Client(timeout=30) as client:
+    with httpx.Client(timeout=30, headers=AUTH) as client:
         response = client.get(f"{DOCUMENTS_AGENT_URL}/hlr/{project_id}")
     data = response.json()
     assert data["approved"] is True, "HLR should be approved"
@@ -526,6 +555,10 @@ def main() -> None:
     parser.add_argument("--documents-only", action="store_true", help="Run only documents steps (requires --project-id)")
     parser.add_argument("--project-id", type=str, default=None, help="Skip Week 1; run Week 2 on existing project_id")
     args = parser.parse_args()
+
+    if not ADE_API_TOKEN:
+        print("Set ADE_API_TOKEN to your ADE token (its hash must be in ADE_API_TOKENS).")
+        sys.exit(2)
 
     if args.project_id and args.documents_only:
         print(f"Running documents only for project_id: {args.project_id}")

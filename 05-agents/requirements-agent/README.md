@@ -9,8 +9,12 @@ Exotica ADE — reads clean transcripts, extracts structured PRD JSON via Claude
 | GET | `/health` | Service health check |
 | POST | `/extract-requirements/{project_id}` | Run Claude Haiku extraction |
 | GET | `/requirements/{project_id}` | Get stored PRD |
-| POST | `/requirements/{project_id}/approve` | Gate 1 approval |
-| POST | `/requirements/{project_id}/edit` | Manually correct PRD |
+| POST | `/requirements/{project_id}/approve` | Gate 1 approval (body: `content_sha256` from GET; approver = token owner) |
+| POST | `/requirements/{project_id}/edit` | Manually correct PRD (any approval becomes stale) |
+| POST | `/requirements/{project_id}/open-questions/{id}` | Answer an open question, or accept its assumption |
+
+Every endpoint except `/health` needs `Authorization: Bearer <ADE token>`
+(hashes in `ADE_API_TOKENS`). Below, `AUTH="Authorization: Bearer $ADE_API_TOKEN"`.
 
 ## Quickstart
 
@@ -42,10 +46,15 @@ curl -X POST http://localhost:8002/requirements/2026-03-01-a1b2c3d4/edit \
   -H "Content-Type: application/json" \
   -d '{"requirements": {...corrected PRD...}}'
 
-# 5. Gate 1 Approve
+# 5. Resolve each open question (an answer, or {"accept_assumption": true})
+curl -X POST http://localhost:8002/requirements/2026-03-01-a1b2c3d4/open-questions/OQ-001 \
+  -H "$AUTH" -H "Content-Type: application/json" -d '{"answer": "..."}'
+
+# 6. Gate 1 approve: send content_sha256 from the GET you reviewed.
+#    409 if the PRD changed since, or open questions are unresolved.
 curl -X POST http://localhost:8002/requirements/2026-03-01-a1b2c3d4/approve \
-  -H "Content-Type: application/json" \
-  -d '{"approved_by": "Rohitash", "notes": "Looks good, proceed"}'
+  -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"content_sha256": "<from GET>", "notes": "Looks good, proceed"}'
 ```
 
 ## Storage (per project_id)

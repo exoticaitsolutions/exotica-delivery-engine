@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     # Set in .env.local → uses local filesystem. Unset in .env.production → uses real S3.
     LOCAL_STORAGE_PATH: Optional[str] = None
 
+    # Access. Hashed bearer tokens, "name:sha256,..." (see app/core/ade_common.py).
+    # Empty = every endpoint except /health answers 503.
+    ADE_API_TOKENS: str = ""
+    # Browser origins allowed to call this service. None by default: no UI calls it.
+    CORS_ORIGINS: list[str] = []
+    # Return mock LLM output when ANTHROPIC_API_KEY is empty. Tests and demos only.
+    ADE_ALLOW_MOCK_LLM: bool = False
+
     # Webhook (N8N Gate 1 trigger — Week 4)
     GATE1_WEBHOOK_URL: Optional[str] = None
 

@@ -3,6 +3,9 @@ DevOps Brain Service -- Exotica Autonomous Delivery Engine.
 Reads infra-spec.json or requirements.json and returns a DeploymentDecision.
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -10,12 +13,24 @@ from loguru import logger
 import time
 
 from app.api.routes import router
+from app.core.ade_common import LLMOutputError, llm_error_handler, parse_token_spec
 from app.core.config import settings
 from app.core.logging import configure_logging
 
 configure_logging()
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    parse_token_spec(settings.ADE_API_TOKENS)  # malformed tokens stop the service here
+    if not settings.ADE_API_TOKENS.strip():
+        logger.warning("ADE_API_TOKENS is empty: every endpoint except /health answers 503")
+    logger.info("DevOps Brain Service started")
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="DevOps Brain Service",
     version="1.0.0",
     docs_url="/docs" if settings.DEBUG else None,
@@ -23,7 +38,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -44,9 +59,5 @@ async def global_exception_handler(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
+app.add_exception_handler(LLMOutputError, llm_error_handler)
 app.include_router(router)
-
-
-@app.on_event("startup")
-async def startup():
-    logger.info("DevOps Brain Service started")

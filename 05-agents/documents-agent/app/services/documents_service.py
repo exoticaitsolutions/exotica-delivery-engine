@@ -6,11 +6,13 @@ import json
 import datetime
 from loguru import logger
 
+from app.core.ade_common import json_sha256, load_approved_prd, require_matching_hash, sha256_hex
 from app.core.config import settings
 from app.core.storage import read_file, write_file
 from app.schemas.documents import (
     GenerateDocumentResponse,
     DocumentStatusResponse,
+    ApproveRequest,
     ApproveResponse,
 )
 from app.services.claude_service import generate_document_content
@@ -31,10 +33,8 @@ async def generate_and_save(project_id: str, doc_type: str) -> GenerateDocumentR
     Raises:
         FileNotFoundError: If requirements-approved.json not found.
     """
-    # 1. Load approved PRD
-    approved_bytes = read_file(f"{project_id}/requirements-approved.json")
-    approved_data = json.loads(approved_bytes)
-    prd = approved_data.get("requirements_snapshot", approved_data)
+    # 1. Load the PRD exactly as approved at Gate 1
+    prd, _ = load_approved_prd(read_file, project_id)
 
     logger.info("[{}] Generating {} document", project_id, doc_type.upper())
 
@@ -91,33 +91,41 @@ async def get_document_status(project_id: str, doc_type: str) -> DocumentStatusR
     else:
         storage_uri = f"s3://{settings.S3_BUCKET}/{project_id}/documents/{doc_type}.docx"
 
-    # Check approval status
-    approved = False
-    approved_by = None
-    approved_at = None
+    content_sha256 = _document_sha256(project_id, doc_type)
     try:
-        approval_bytes = read_file(f"{project_id}/documents/{doc_type}-approved.json")
-        approval_data = json.loads(approval_bytes)
-        approved = True
-        approved_by = approval_data.get("approved_by")
-        approved_at = approval_data.get("approved_at")
+        approval = json.loads(read_file(f"{project_id}/documents/{doc_type}-approved.json"))
     except FileNotFoundError:
-        pass
+        approval = None
+    is_current = bool(approval) and approval.get("content_sha256") == content_sha256
 
     return DocumentStatusResponse(
         project_id=project_id,
         document_type=doc_type,
         storage_uri=storage_uri,
-        approved=approved,
-        approved_by=approved_by,
-        approved_at=approved_at,
+        content_sha256=content_sha256,
+        approved=is_current,
+        approval_stale=bool(approval) and not is_current,
+        approved_by=approval.get("approved_by") if is_current else None,
+        approved_at=approval.get("approved_at") if is_current else None,
     )
+
+
+def _document_sha256(project_id: str, doc_type: str) -> str:
+    """Hash of what the reviewer reads: the .docx and the content it was built from."""
+    files = {}
+    for name in (f"{doc_type}.docx", f"{doc_type}-content.json"):
+        try:
+            files[name] = sha256_hex(read_file(f"{project_id}/documents/{name}"))
+        except FileNotFoundError:
+            files[name] = None
+    return json_sha256(files)
 
 
 async def approve_document(
     project_id: str,
     doc_type: str,
     approved_by: str,
+    request: ApproveRequest,
     background_tasks,
 ) -> ApproveResponse:
     """
@@ -127,8 +135,10 @@ async def approve_document(
     Raises:
         FileNotFoundError: If .docx not found.
     """
-    # Verify document exists
+    # Verify the document exists, and that the reviewer saw exactly this version
     read_file(f"{project_id}/documents/{doc_type}.docx")
+    content_sha256 = _document_sha256(project_id, doc_type)
+    require_matching_hash(request.content_sha256, content_sha256, doc_type.upper())
 
     # Load content snapshot
     try:
@@ -137,13 +147,15 @@ async def approve_document(
     except FileNotFoundError:
         content_snapshot = {}
 
-    approved_at = datetime.datetime.utcnow().isoformat() + "Z"
+    approved_at = datetime.datetime.now(datetime.UTC).isoformat().replace("+00:00", "Z")
 
     approval_record = {
         "project_id": project_id,
         "document_type": doc_type,
         "approved_by": approved_by,
         "approved_at": approved_at,
+        "content_sha256": content_sha256,
+        "notes": request.notes,
         "content_snapshot": content_snapshot,
     }
     write_file(
@@ -166,6 +178,7 @@ async def approve_document(
         approved=True,
         approved_by=approved_by,
         approved_at=approved_at,
+        content_sha256=content_sha256,
         webhook_fired=webhook_fired,
     )
 
