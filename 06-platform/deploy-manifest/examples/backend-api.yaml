@@ -1,0 +1,19 @@
+# Backend only: one API on Fargate with PostgreSQL.
+project: acme-orders
+aws_region: ap-south-1
+environments: [dev, prod]
+units:
+  api:
+    pattern: ecs-service
+    path: backend
+    port: 8000
+    health: /health
+    cpu: 512
+    memory: 1024
+    min_count: 1
+    max_count: 2
+    migrate_command: "alembic upgrade head"
+resources:
+  db:
+    type: rds_postgres
+    size: t4g.micro

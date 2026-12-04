@@ -1,0 +1,142 @@
+# ADE platform template: CI for a project with a Python backend unit and infra/.
+# Copied into generated repos as .github/workflows/ci.yml.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  TERRAFORM_VERSION: "1.10.5"
+  GITLEAKS_VERSION: "8.30.1"
+
+jobs:
+  # Platform files decide what CI and deploys run, so generated code must not
+  # change them. Branches named ade/* come from the ADE runner: any change to a
+  # protected path fails. Other pull requests only get a notice; CODEOWNERS and
+  # branch protection make the platform owners review those changes.
+  # This job is a signal, not the boundary: a PR can edit this file too. The
+  # boundary is the runner's own check plus required code-owner review.
+  protected-paths:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check changed paths
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          PROTECTED='^(\.github/|\.claude/|infra/|deploy\.yaml$)'
+          CHANGED=$(git diff --name-only "$BASE_SHA"...HEAD | grep -E "$PROTECTED" || true)
+          if [ -z "$CHANGED" ]; then echo "No protected paths changed."; exit 0; fi
+          { echo "### Protected paths changed"; echo '```'; echo "$CHANGED"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          case "$HEAD_REF" in
+            ade/*)
+              echo "::error::Generated branch $HEAD_REF changes protected paths:"
+              echo "$CHANGED"
+              exit 1 ;;
+            *)
+              echo "::notice::Protected paths changed; platform code owners must review." ;;
+          esac
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Lint
+        run: ruff check . && ruff format --check .
+      - name: Tests with coverage (80% minimum)
+        run: pytest -q --cov=app --cov-report=term-missing --cov-fail-under=80
+      - name: Dependency audit
+        run: pip install pip-audit && pip-audit -r requirements.txt
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: gitleaks (full history)
+        run: |
+          docker run --rm -v "$PWD:/repo" "ghcr.io/gitleaks/gitleaks:v${GITLEAKS_VERSION}" \
+            git /repo --redact --verbose --exit-code 1
+
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: checkov (soft-fail until the first triage, then remove --soft-fail)
+        run: pip install "checkov~=3.2" && checkov -d . --framework terraform --compact --soft-fail
+
+  # Shows what a merge would change in dev. Runs only once the client account is bootstrapped.
+  # The dev plan role is the only AWS role a pull request can assume (see
+  # bootstrap/client-account.yaml). Keep real client data out of dev.
+  plan-dev:
+    if: github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_ARN_DEV != ''
+    needs: [infra]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN_DEV }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: terraform init -input=false -backend-config=envs/dev.backend.hcl
+      - name: Plan
+        run: |
+          terraform plan -input=false -lock=false -no-color -out=tfplan \
+            -var-file=envs/dev.tfvars -var "image_tag=${{ github.sha }}" > plan.txt
+          { echo '### terraform plan (dev)'; echo '```'; tail -c 60000 plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Plan guard (warning only here; the deploy blocks)
+        run: |
+          terraform show -json tfplan > plan.json
+          python3 ../.github/scripts/plan_guard.py plan.json --summary "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning::This change deletes or replaces critical resources. Deploying it needs allow_destroy."
