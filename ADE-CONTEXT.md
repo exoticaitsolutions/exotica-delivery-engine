@@ -115,7 +115,7 @@ Architecture Agent Service (FastAPI)
     |
     v
 Claude Code Runner (bash script)
-    → Clones repo, creates feat/initial-scaffold branch
+    → Clones repo, creates ade/initial-scaffold branch
     → Runs: claude --dangerously-skip-permissions "Build as per CLAUDE.md..."
     → Opens GitHub PR with completed scaffold + DECISIONS.md
     |

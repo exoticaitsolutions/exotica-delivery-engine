@@ -16,10 +16,11 @@ Longer background: `ADE-CONTEXT.md` (partly out of date). Current assessment:
 | `02-templates/` | Starter projects: python-fastapi, nextjs-frontend, scraper-pipeline |
 | `03-claude-md/CLAUDE.md.master-template` | Brief that the architecture agent fills for each project |
 | `03-claude-md/project-kit/` | Claude Code settings, hook and skills copied into every generated project |
-| `04-devops/github-workflows/` | Reusable deploy workflows (not yet runnable, see REANALYSIS) |
+| `04-devops/github-workflows/` | Superseded by `06-platform/` (kept for reference) |
+| `06-platform/` | DevOps standard: `deploy.yaml` validator, Terraform modules, CI/deploy workflow templates, client account bootstrap (ADR 0001) |
 | `05-agents/<service>/` | FastAPI services, one per pipeline stage |
 | `05-agents/claude-code-runner/` | Clones a project repo, runs Claude Code with the kit, opens a draft PR |
-| `07-aws-setup/` | CloudFormation role that clients deploy so Exotica can deploy into their account |
+| `07-aws-setup/` | Old cross-account role with `iam:*`; superseded by `06-platform/bootstrap/client-account.yaml`. Don't send it to clients |
 
 Services and ports: meeting-processor 8001, requirements-agent 8002,
 architecture-agent 8003, devops-brain 8004, documents-agent 8005. Each stores

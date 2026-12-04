@@ -1,10 +1,10 @@
 # ADE — pending work, prioritised
 
-Updated 2026-12-03. Finding IDs (C1, H3, ...) refer to `docs/REANALYSIS.md`.
+Updated 2026-12-04. Finding IDs (C1, H3, ...) refer to `docs/REANALYSIS.md`.
 Effort: S = under a day, M = 2–5 days, L = 1–3 weeks.
 Owner "You" means only the repo owner can do it (accounts, keys, decisions).
 
-## Done on 2026-12-03 (not committed)
+## Done on 2026-12-03
 
 - `.gitignore`: real `.env` files, `05-agents/ade-data/` and the flagged
   `.env.production.example` are ignored; only `*.example` files are committable.
@@ -20,6 +20,19 @@ Owner "You" means only the repo owner can do it (accounts, keys, decisions).
   template, the runner prompt, a new prompt
   `01-prompts/architecture-generation-v2-2026-12-03.md` and its embedded copy.
   Architecture-agent tests pass (5/5).
+
+## Done on 2026-12-04: guardrails (see `06-platform/README.md` → Guardrails)
+
+- Bootstrap plan roles: prod and staging no longer trust pull requests; all
+  plan roles deny data reads (secrets, parameters, objects outside the state
+  bucket, table items, log lines, queue messages, image layers).
+- Plan guard (`06-platform/workflows/scripts/plan_guard.py`, 13 tests): deploy
+  stops on a plan that deletes or replaces critical resources unless run with
+  `allow_destroy`; PR CI shows it as a warning.
+- `CODEOWNERS` template and a `protected-paths` CI job (fails on `ade/*`
+  branches).
+- Runner: branch renamed `ade/initial-scaffold`; refuses to commit changes to
+  `.github/`, `infra/`, `deploy.yaml`, the kit or `CLAUDE.md` (tested on 8 cases).
 
 ## P0 — today
 
@@ -40,6 +53,7 @@ Owner "You" means only the repo owner can do it (accounts, keys, decisions).
 | 8 | Gate 1 refuses approval while high-impact `open_questions` are unanswered | H5 | Claude | S–M |
 | 9 | Gates, short-term fix: bind to `127.0.0.1`, explicit CORS origins, API token, `approved_by` taken from the token, approval cleared when the PRD is edited | C4, H3 | Claude | M |
 | 10 | LLM hygiene: correct Haiku pricing, fail instead of saving on `max_tokens`, mocks only in tests | M1, M2 | Claude | S |
+| 11a | Gate approvals bound to content: store `sha256` of the approved PRD/architecture; runner refuses if the hash changed; edits reset approval | Guardrail 2, H3 | Claude | S–M |
 | 11 | Trial the new runner once on a throwaway repo with `ADE_MAX_BUDGET_USD=2`, to confirm the CLI flags and hook on a real run | — | You (calls live services) | S |
 
 ## P2 — next 2–4 weeks
@@ -47,12 +61,19 @@ Owner "You" means only the repo owner can do it (accounts, keys, decisions).
 | # | Item | Ref | Owner | Effort |
 |---|---|---|---|---|
 | 12 | Move the runner to `anthropics/claude-code-action` on a GitHub runner, reusing the project kit; no local credentials in reach | C5 | Claude | M |
-| 13 | Rewrite the client AWS role: OIDC trust per repo and environment, separate plan and apply roles, no `iam:*` or secrets on `*` | C6 | Claude, you test in AWS | M–L |
-| 14 | Rewrite deploy workflows: correct location, OIDC credentials, actions pinned by SHA, `plan` then Environment approval then `apply` | H1, H2, C3 | Claude | M–L |
-| 15 | Terraform modules with per-client remote state and locking; DB migration step with a rollback plan | H2 | Claude | L |
+| 13 | ~~Client AWS role~~ Done 2026-12-04 as `06-platform/bootstrap/client-account.yaml` (OIDC, plan/apply roles, state bucket; cfn-lint clean). **Still needed:** deploy it once in a sandbox account | C6 | You test in AWS | S |
+| 14 | ~~Deploy workflows~~ v0.1 done 2026-12-04: `06-platform/workflows/` (SHA-pinned, OIDC, plan → approval → apply, migrations, promote image). Not yet run on GitHub | H1, H2, C3 | — | — |
+| 15 | Terraform: `network`, `ecs_cluster`, `ecs_service`, `rds_postgres`, `observability` done 2026-12-04 (validate passes). Next: `static_site`, `ecs_scheduled_task`, `s3_bucket`, `sqs_queue`, then `lambda_*` | H2 | Claude | M |
+| 15a | First real deploy of `06-platform/examples/backend-api` to a sandbox AWS account (dev, then prod with approval); fix what breaks | ADR 0001 | You + Claude | S–M |
+| 15b | Generator: `deploy.yaml` → `infra/` + workflows; architecture agent emits `deploy.yaml` instead of `compute.model` | ADR 0001 | Claude | M |
+| 15c | FastAPI template builds `DATABASE_URL` from `DB_HOST/PORT/NAME/USER/PASSWORD`; add ruff, coverage and pre-commit config (backend component) | — | Claude | S |
 | 16 | Client data handling: retention and deletion rules, S3 lifecycle and KMS, statement to clients about LLM processing | H6 | You decide, Claude drafts | M |
 | 17 | Prompt evaluation set from 5–10 past projects; run it before switching prompt versions (includes checking architecture prompt v2) | M5 | Claude builds, you approve spend | M |
 | 18 | Upload hardening (streamed size cap, type check) and `AsyncAnthropic` with idempotency | M3, M4 | Claude | S |
+| 18a | Separate data from instructions: delimit transcripts in prompts, each PRD requirement carries a `source_quote`, Gate 1 shows it; generated `CLAUDE.md` filled field by field from the template | Guardrail 3 | Claude | M |
+| 18b | Dependency allow-list per stack kit, hashed lock files; CI fails on unlisted packages | Guardrail 5 | Claude | S–M |
+| 18c | Append-only audit log per project (approver, hash, prompt version, model, cost, deployed commit) and a kill switch that stops runner and deploys | Guardrail 8 | Claude | M |
+| 18d | Dev plan role: custom OIDC subject with `job_workflow_ref` so only a pinned reusable workflow can plan from a PR | Guardrail 1 | Claude, you apply org setting | S |
 | 19 | Spec Kit prototype on one past project, compared against requirements-agent and architecture-agent output | §5.3 | Claude | M |
 
 ## P3 — later
