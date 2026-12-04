@@ -1,16 +1,18 @@
 # CLAUDE.md — Master Template
 # Exotica IT Solutions
-# Version: 1.0 | 2026-03-01
+# Version: 1.1 | 2026-12-03 (open questions recorded, not guessed)
 # Instructions: The Architecture Agent fills every {{PLACEHOLDER}} before committing to the project repo.
 # Remove all placeholder lines and these comment lines before committing.
 # ─────────────────────────────────────────────────────────────────────────────
 
 You are building a production system, not a prototype.
-Do NOT ask questions. Make decisions, document them in DECISIONS.md.
+Nobody can answer questions during the build, so don't stop to ask.
+Technical choices the spec leaves open: pick the simpler option and record it in DECISIONS.md.
+Business, data, security or money rules the spec leaves open: don't invent them. Record each in
+OPEN_QUESTIONS.md, build the most restrictive safe behaviour meanwhile, and mark it TODO(Q-n).
 Follow the API contract exactly. Do not invent endpoints.
 Write pytest tests for every endpoint and every model method.
 Every function needs a docstring. Every module needs a header comment.
-If something is ambiguous: choose the simpler option, note it in DECISIONS.md.
 
 ---
 
