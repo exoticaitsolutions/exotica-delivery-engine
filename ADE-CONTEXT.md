@@ -75,7 +75,7 @@ GET /process-meeting/{project_id}/status      ← Check processing status
 - "Stop + Process" button → sends final audio → triggers pipeline
 - Option to review/edit transcript before Gate 1
 
-**Repo:** `github.com/exotica-it/exotica-delivery-engine` (private)
+**Repo:** `github.com/exoticaitsolutions/exotica-delivery-engine` (public as of 2026-12-03; should be private)
 
 ---
 
@@ -312,7 +312,7 @@ lambda-function.yml     test → package → Lambda update
 ```yaml
 CLIENT_AWS_ACCOUNT_ID, CLIENT_NAME, AWS_REGION, APP_NAME, ENVIRONMENT
 
-uses: exotica-it/exotica-delivery-engine/.github/workflows/python-api.yml@main
+uses: exoticaitsolutions/exotica-delivery-engine/.github/workflows/python-api.yml@master
 with: { app_name: my-project, environment: production }
 secrets: inherit
 ```
